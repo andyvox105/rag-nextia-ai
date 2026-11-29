@@ -44,25 +44,45 @@ class Retriever:
                 f"({meta.get('embedding_revision', '')}), and the question would be embedded with "
                 f"{self.embedder.name} ({self.embedder.revision}). Vectors of two models are not comparable.")
 
-    def bm25(self, query: str, k: int, filters: Filters) -> list[Hit]:
-        return self.store.keywords.search(query, k, self._allowed(filters))
+    def _dedupe_queries(self, query: str, extra_queries: list[str] | None) -> list[str]:
+        return list(dict.fromkeys(q for q in (query, *(extra_queries or ())) if q and q.strip()))
 
-    def dense(self, query: str, k: int, filters: Filters) -> list[Hit]:
+    def bm25(self, query: str, k: int, filters: Filters, extra_queries: list[str] | None = None) -> list[Hit]:
+        queries = self._dedupe_queries(query, extra_queries)
+        if len(queries) <= 1:
+            return self.store.keywords.search(query, k, self._allowed(filters))
+        return rrf([self.store.keywords.search(q, CANDIDATES, self._allowed(filters)) for q in queries], k)
+
+    def dense(self, query: str, k: int, filters: Filters, extra_queries: list[str] | None = None) -> list[Hit]:
         self._check_model()
         ids, matrix = self.store.vectors()
-        return dense_search(self.embedder.embed_queries([query])[0], matrix, ids, k, self._allowed(filters))
+        queries = self._dedupe_queries(query, extra_queries)
+        if len(queries) <= 1:
+            return dense_search(self.embedder.embed_queries([query])[0], matrix, ids, k, self._allowed(filters))
+        vectors = self.embedder.embed_queries(queries)
+        return rrf([dense_search(vec, matrix, ids, CANDIDATES, self._allowed(filters)) for vec in vectors], k)
 
-    def hybrid(self, query: str, k: int, filters: Filters) -> list[Hit]:
-        return rrf([self.bm25(query, CANDIDATES, filters), self.dense(query, CANDIDATES, filters)], k)
+    def hybrid(self, query: str, k: int, filters: Filters, extra_queries: list[str] | None = None) -> list[Hit]:
+        queries = self._dedupe_queries(query, extra_queries)
+        if len(queries) <= 1:
+            return rrf([self.bm25(query, CANDIDATES, filters), self.dense(query, CANDIDATES, filters)], k)
+        self._check_model()
+        ids, matrix = self.store.vectors()
+        allowed = self._allowed(filters)
+        vectors = self.embedder.embed_queries(queries)
+        rankings = [self.store.keywords.search(q, CANDIDATES, allowed) for q in queries]
+        rankings += [dense_search(vec, matrix, ids, CANDIDATES, allowed) for vec in vectors]
+        return rrf(rankings, k)
 
-    def rerank(self, query: str, k: int, filters: Filters) -> list[Hit]:
+    def rerank(self, query: str, k: int, filters: Filters, extra_queries: list[str] | None = None) -> list[Hit]:
         if self.reranker is None:
             raise ValueError("Reranking needs a cross-encoder (rerank.Reranker).")
-        candidates = [self._chunks[h.id] for h in self.hybrid(query, CANDIDATES, filters)]
+        candidates = [self._chunks[h.id] for h in self.hybrid(query, CANDIDATES, filters, extra_queries)]
         return self.reranker.rerank(query, candidates, k)
 
-    def search(self, query: str, method: str = "hybrid", k: int = 5, filters: Filters = Filters()) -> list[Result]:
+    def search(self, query: str, method: str = "hybrid", k: int = 5, filters: Filters = Filters(),
+               extra_queries: list[str] | None = None) -> list[Result]:
         if method not in METHODS:
             raise ValueError(f"Unknown method {method!r}: use one of {', '.join(METHODS)}.")
-        hits = getattr(self, method)(query, k, filters)
+        hits = getattr(self, method)(query, k, filters, extra_queries)
         return [Result(self._chunks[h.id], h.score, h.rank) for h in hits]

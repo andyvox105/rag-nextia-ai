@@ -7,6 +7,7 @@ with chat-small; the mock replays them.
 """
 
 from .config import load_prompt
+from .providers import ProviderError
 
 MAX_TOKENS = 1000
 
@@ -19,6 +20,9 @@ def build_request(question: str, model: str) -> dict:
 
 
 def rewrite(question: str, provider, model: str = "chat-small") -> str:
-    completion = provider.complete(build_request(question, model))
+    try:
+        completion = provider.complete(build_request(question, model))
+    except ProviderError:
+        return question
     text = (completion.text or "").strip().splitlines()
     return text[0].strip().strip('"') if text else question

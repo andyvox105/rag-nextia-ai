@@ -76,3 +76,11 @@ def test_recorded_embed_small_vectors():
     assert small.embed_queries([QS["Q01"].question]).shape == (1, 1536)
     with pytest.raises(RecordingNotFound):
         small.embed_queries(["a question that was never recorded"])
+
+
+def test_dual_query_fusion_keeps_original_matches(retriever):
+    """Searching with a rewritten query + raw query preserves French/Quebec matches that translation alone drops."""
+    q = QS["Q60"]
+    f = Filters(as_of=q.as_of, audience="staff")
+    results = retriever.search("legal warranty Quebec consumer protection", "hybrid", 10, f, extra_queries=[q.question])
+    assert any(r.chunk.doc_id == "garantie-legale-quebec" for r in results)

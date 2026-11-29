@@ -137,15 +137,21 @@ def cmd_search(args) -> None:
     retriever = make_retriever(args, store)
     filters = Filters(as_of=as_of(args.as_of), audience=args.audience)
     query = args.query
+    extra_queries = None
     if args.rewrite:
         from .config import Settings
         from .rewrite import rewrite
 
         settings = Settings.from_env()
-        query = rewrite(args.query, make_provider(args, settings), model=settings.model)
-        print(f"Rewritten query: {query}")
+        rewritten = rewrite(args.query, make_provider(args, settings), model=settings.model)
+        if rewritten != args.query:
+            extra_queries = [args.query]
+            query = rewritten
+            print(f"Rewritten query: {query} (+ raw query fusion)")
+        else:
+            print("Rewritten query: (fallback to raw query)")
     try:
-        results = retriever.search(query, args.method, args.k, filters)
+        results = retriever.search(query, args.method, args.k, filters, extra_queries=extra_queries)
     except IndexMismatch as e:
         raise SystemExit(str(e))
     for r in results:
@@ -179,11 +185,15 @@ def cmd_eval(args) -> None:
     for q in load_questions().values():
         filters = Filters(as_of=q.as_of, audience=args.audience)
         query = q.question
+        extra_queries = None
         if rewriter:
             from .rewrite import rewrite
 
-            query = rewrite(q.question, rewriter, model=rewrite_model) or q.question
-        results = retriever.search(query, args.method, args.k, filters)
+            rewritten = rewrite(q.question, rewriter, model=rewrite_model) or q.question
+            if rewritten != q.question:
+                extra_queries = [q.question]
+                query = rewritten
+        results = retriever.search(query, args.method, args.k, filters, extra_queries=extra_queries)
         rows.append(retrieval_scores(q, [r.chunk for r in results], args.k))
     s = summarise(rows)
     print(f"{args.method}, top {args.k}, audience {args.audience}: hit@{args.k} {s['hit']:.3f}, "
