@@ -1,4 +1,11 @@
-import type { LoginResponse, MeResponse } from '../types'
+import type {
+  ChunkRecord,
+  DeleteDocumentResponse,
+  DocumentRecord,
+  LoginResponse,
+  MeResponse,
+  UploadDocumentResponse,
+} from '../types'
 
 const TOKEN_STORAGE_KEY = 'policy_assistant_token'
 
@@ -137,4 +144,22 @@ export async function loginRequest(email: string, password: string): Promise<Log
 
 export async function fetchMe(): Promise<MeResponse> {
   return apiFetch<MeResponse>('/api/auth/me')
+}
+
+export async function fetchDocuments(): Promise<DocumentRecord[]> {
+  return apiFetch<DocumentRecord[]>('/api/documents')
+}
+
+export async function fetchDocumentChunks(docId: string): Promise<ChunkRecord[]> {
+  return apiFetch<ChunkRecord[]>(`/api/documents/${encodeURIComponent(docId)}/chunks`)
+}
+
+export async function uploadDocument(formData: FormData): Promise<UploadDocumentResponse> {
+  return apiUpload<UploadDocumentResponse>('/api/documents/upload', formData)
+}
+
+export async function deleteDocument(docId: string): Promise<DeleteDocumentResponse> {
+  return apiFetch<DeleteDocumentResponse>(`/api/documents/${encodeURIComponent(docId)}`, {
+    method: 'DELETE',
+  })
 }

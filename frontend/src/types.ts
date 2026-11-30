@@ -96,6 +96,7 @@ export interface DocumentRecord {
   doc_id: string
   title: string
   version: string
+  source?: string
   access: 'public' | 'staff'
   language: string
   format: string
@@ -103,14 +104,27 @@ export interface DocumentRecord {
   effective_to: string | null
   owner: string
   doc_type: string
+  chunk_count: number
   is_builtin: boolean
 }
 
 export interface ChunkRecord {
   chunk_id: string
+  doc_id?: string
   version: string
   position: number
   sections: string[]
   pages: number[]
   text: string
+  access?: 'public' | 'staff'
+}
+
+export interface UploadDocumentResponse {
+  document: DocumentRecord
+  chunk_count: number
+}
+
+export interface DeleteDocumentResponse {
+  deleted: string
+  chunks_removed: number
 }
