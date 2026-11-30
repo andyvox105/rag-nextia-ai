@@ -1,9 +1,12 @@
 import type {
+  AskRequest,
+  AskResponse,
   ChunkRecord,
   DeleteDocumentResponse,
   DocumentRecord,
   LoginResponse,
   MeResponse,
+  PresetQuestion,
   UploadDocumentResponse,
 } from '../types'
 
@@ -144,6 +147,17 @@ export async function loginRequest(email: string, password: string): Promise<Log
 
 export async function fetchMe(): Promise<MeResponse> {
   return apiFetch<MeResponse>('/api/auth/me')
+}
+
+export async function fetchPresets(): Promise<PresetQuestion[]> {
+  return apiFetch<PresetQuestion[]>('/api/questions/presets')
+}
+
+export async function askQuestion(payload: AskRequest): Promise<AskResponse> {
+  return apiFetch<AskResponse>('/api/ask', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
 }
 
 export async function fetchDocuments(): Promise<DocumentRecord[]> {
