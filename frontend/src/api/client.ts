@@ -1,4 +1,4 @@
-import type { LoginResponse, MeResponse } from '../types'
+import type { AskRequest, AskResponse, LoginResponse, MeResponse, PresetQuestion } from '../types'
 
 const TOKEN_STORAGE_KEY = 'policy_assistant_token'
 
@@ -137,4 +137,15 @@ export async function loginRequest(email: string, password: string): Promise<Log
 
 export async function fetchMe(): Promise<MeResponse> {
   return apiFetch<MeResponse>('/api/auth/me')
+}
+
+export async function fetchPresets(): Promise<PresetQuestion[]> {
+  return apiFetch<PresetQuestion[]>('/api/questions/presets')
+}
+
+export async function askQuestion(payload: AskRequest): Promise<AskResponse> {
+  return apiFetch<AskResponse>('/api/ask', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
 }
