@@ -36,8 +36,9 @@ htmlcov/
 .claude/
 skills-lock.json
 
-# Frontend
+# Frontend & Uploads
 node_modules/
 dist/
 frontend/dist/
 *.tsbuildinfo
+uploads/

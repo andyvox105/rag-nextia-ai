@@ -1,8 +1,91 @@
+---
+title: Larkfield Policy Assistant
+emoji: 📚
+colorFrom: slate
+colorTo: indigo
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
 # Larkfield Policy Assistant — RAG from Scratch
 
-A Retrieval-Augmented Generation (RAG) system built from first principles to answer employee questions using Larkfield's enterprise policy documentation with strict citations and zero hallucination.
+A Retrieval-Augmented Generation (RAG) system built from first principles to answer employee and customer questions using Larkfield's enterprise policy documentation with strict claim-level citation verification, temporal (`as_of`) filtering, RBAC audience enforcement, and zero hallucination.
 
-In this repository, I document my hands-on journey exploring and implementing each component of the RAG pipeline—from raw document ingestion and parsing to lexical search (BM25), dense semantic retrieval (vector embeddings), hybrid fusion (RRF), cross-encoder reranking, optional LLM query rewriting, and quantitative evaluation (`hit@k`, `MRR@k`).
+In addition to the core Python CLI and evaluation harness (`policy_assistant/`), this repository includes a full-stack **Web UI & REST API** (`api/` + `frontend/`) packaged as a single Docker container for **Hugging Face Spaces** deployment.
+
+---
+
+## Web Application & Hugging Face Spaces Deployment
+
+### Single-Container Architecture
+
+```
+Browser (React + TypeScript + Vite + Tailwind SPA)
+   │  GET /  (static bundle + SPA fallback)
+   │  POST/GET/DELETE /api/*  (Bearer JWT)
+   ▼
+FastAPI Backend (api/app.py — Uvicorn on port 7860)
+   ├── Auth & RBAC (HS256 JWT, server-enforced audience)
+   ├── Per-IP Sliding-Window Rate Limiter (Live mode, default 15 req/hr/IP)
+   ├── Hybrid Mode Router (Mock replay vs OpenAI-compatible Live LLM)
+   ├── Document Lifecycle Service (upload .md/.html/.pdf + asyncio.Lock sync)
+   └── Singleton Lifespan: Store (SQLite) + LocalEmbedder + Reranker + Retriever
+```
+
+### Demo Accounts (1-Click Quick Login)
+
+| Role | Email | Password | Permissions |
+|---|---|---|---|
+| **Public** | `public@demo.local` | `public-demo` | Ask with server-enforced `audience="public"`; public-safe presets only; cannot read `staff` documents or manage corpus |
+| **Staff** | `staff@demo.local` | `staff-demo` | Ask with `audience="staff"` across all documents; read-only Documents inventory & chunk inspector |
+| **Admin** | `admin@demo.local` | `admin-demo` | All Staff capabilities + upload `.md`/`.html`/`.pdf` documents with metadata + delete uploaded documents (built-in corpus is protected with `403`) |
+
+### Environment Variables & Hugging Face Spaces Secrets
+
+Configure these in **Space Settings → Variables and secrets** (or `.env` locally):
+
+| Variable | Type | Default | Description |
+|---|---|---|---|
+| `ASSISTANT_API_KEY` | **Secret** | *(none)* | Upstream LLM API key for `Live` mode (server-only, never exposed to client) |
+| `JWT_SECRET` | **Secret** | dev fallback | HS256 signing key for session JWTs (≥ 32 bytes recommended in production) |
+| `ASSISTANT_PROVIDER` | Variable | `mock` | Default provider (`openai_compatible` for Live LLM, `mock` for offline replay) |
+| `ASSISTANT_BASE_URL` | Variable | *(none)* | OpenAI-compatible endpoint base URL (e.g., Gemini, OpenAI, Ollama) |
+| `ASSISTANT_MODEL` | Variable | `chat-small` | Live LLM model identifier |
+| `ASSISTANT_TIMEOUT_S` | Variable | `60` | Upstream LLM request timeout in seconds |
+| `LIVE_RATE_LIMIT_PER_HOUR` | Variable | `15` | Per-IP sliding-window hourly limit for `Live` mode (`429` offers 1-click Mock fallback) |
+
+> **Note on HF Spaces Ephemeral Storage**: Uploaded documents are stored in `/app/uploads` separately from the built-in corpus so demo uploads can be tested and deleted safely without altering the core 36 policy documents. Container storage resets on Space rebuild/restart.
+
+### Running Locally (Web UI + API)
+
+```bash
+# 1. Install Python + API dependencies
+python -m pip install -r requirements.txt -r requirements-api.txt
+
+# 2. Start the FastAPI backend (port 8000)
+uvicorn api.app:create_app --factory --reload --port 8000
+
+# 3. In a second terminal, start the Vite dev server (proxies /api -> :8000)
+npm --prefix frontend ci
+npm --prefix frontend run dev
+```
+
+### Running with Docker (Port 7860)
+
+```bash
+# Build the multi-stage image (builds SPA + caches HF weights + builds SQLite index)
+docker build -t policy-assistant .
+
+# Run locally on http://localhost:7860
+docker run --rm -p 7860:7860 \
+  -e JWT_SECRET="replace-with-a-32-byte-production-secret" \
+  -e ASSISTANT_PROVIDER="openai_compatible" \
+  -e ASSISTANT_BASE_URL="https://generativelanguage.googleapis.com/v1beta/openai/" \
+  -e ASSISTANT_MODEL="gemini-2.5-flash" \
+  -e ASSISTANT_API_KEY="your-api-key" \
+  policy-assistant
+```
 
 ---
 
