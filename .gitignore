@@ -42,3 +42,13 @@ dist/
 frontend/dist/
 *.tsbuildinfo
 uploads/
+
+# Interactive lessons & teaching workspace (/teach)
+/lessons/
+/reference/
+/assets/
+/learning-records/
+/MISSION.md
+/RESOURCES.md
+/NOTES.md
+

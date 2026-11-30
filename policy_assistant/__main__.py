@@ -249,10 +249,13 @@ def cmd_eval(args) -> None:
         rows.append(retrieval_scores(q, [r.chunk for r in results], args.k))
     s = summarise(rows)
     print(f"{args.method}, top {args.k}, audience {args.audience}: hit@{args.k} {s['hit']:.3f}, "
+          f"recall@{args.k} {s['recall']:.3f}, precision@{args.k} {s['precision']:.3f}, "
           f"MRR@{args.k} {s['mrr']:.3f} ({s['questions']} questions with relevant passages)")
     for kind, k in by_kind(rows).items():
         if k["questions"]:
-            print(f"  {kind:15} {k['questions']:>3} questions, hit@{args.k} {k['hit']:.3f}, MRR@{args.k} {k['mrr']:.3f}")
+            print(f"  {kind:15} {k['questions']:>3} questions, hit@{args.k} {k['hit']:.3f}, "
+                  f"recall@{args.k} {k['recall']:.3f}, precision@{args.k} {k['precision']:.3f}, "
+                  f"MRR@{args.k} {k['mrr']:.3f}")
     print(f"missed: {', '.join(r['id'] for r in rows if r['scored'] and not r['hit'])}")
 
 
