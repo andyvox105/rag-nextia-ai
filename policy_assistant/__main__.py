@@ -6,6 +6,7 @@
     python -m policy_assistant ingest [--chunker structure] [--embedder NAME|none]
     python -m policy_assistant chunks DOC_ID [--version V]  the chunks of a document and where they come from
     python -m policy_assistant search "QUESTION" [--method rerank] [--k 5] [--as-of DATE|none] [--audience staff] [--rewrite]
+    python -m policy_assistant ask Q22 | "QUESTION" [--model chat-small] [--method rerank] [--closed-book]
     python -m policy_assistant eval [--method rerank] [--k 5] [--rewrite]
 
 The index is index.sqlite in the project folder (--index PATH for another one). Dates are YYYY-MM-DD.
@@ -35,6 +36,10 @@ def as_of(value: str | None) -> str | None:
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
         raise SystemExit(f"--as-of must be YYYY-MM-DD, today or none, not {value!r}")
     return value
+
+
+def language_of(text: str) -> str:
+    return "fr" if re.search(r"[éèàùçêôî]|\b(le|la|les|est|une|des|pour|vous|quel|quelle)\b", text, re.I) else "en"
 
 
 def short(text: str, n: int = 90) -> str:
@@ -161,12 +166,59 @@ def cmd_search(args) -> None:
     print(f"{args.method}, top {args.k}, as of {filters.as_of or 'any date'}, audience {filters.audience}")
 
 
-# ---------------------------------------------------------------- the model (query rewriting)
+# ---------------------------------------------------------------- answers
 
 def make_provider(args, settings=None):
     from .config import Settings, make_provider as make
 
     return make(settings or Settings.from_env())
+
+
+def resolve_question(text: str, date_arg: str | None):
+    from .evaluate import load_questions
+
+    qs = load_questions()
+    date_arg = None if date_arg == "none" else date_arg   # "none" turns the filter off, not the question's date
+    if text in qs:
+        q = qs[text]
+        return q.question, (as_of(date_arg) if date_arg else q.as_of), q.language, q
+    return text, as_of(date_arg), language_of(text), None
+
+
+def cmd_ask(args) -> None:
+    from .assistant import ask
+    from .config import Settings
+
+    question, when, lang, q = resolve_question(args.question, args.as_of)
+    model = args.model or Settings.from_env().model
+    if args.closed_book:
+        from .answer import build_closed_book_request
+
+        c = make_provider(args).complete(build_closed_book_request(question, model))
+        print(f"Question: {question}\nThe model alone, without Larkfield's documents:\n{c.text}")
+        print(f"{c.model} | {c.input_tokens} tokens in, {c.output_tokens} out | {c.latency_s} s")
+        return
+    store = open_store(args)
+    retriever = make_retriever(args, store)
+    use_date = args.as_of != "none"
+    result = ask(question, when, retriever, make_provider(args), model, args.method, args.k,
+                 args.audience, use_date_filter=use_date, language=lang)
+    print(f"Question (date {when}{'' if use_date else ', no date filter'}): {question}")
+    print(f"Passages: {', '.join(result.context.ids) or 'none'} ({result.context.tokens} tokens, estimated)")
+    for cid, reason in result.context.dropped:
+        print(f"  dropped {cid}: {reason}")
+    if result.completion is not None and result.completion.note:
+        print(f"Note: {result.completion.note}")
+    if result.problem:
+        print(f"No answer: {result.problem}")
+        return
+    a = result.answer
+    print(f"Answer ({'answerable' if a.answerable else 'the documents do not answer'}): {a.answer}")
+    for claim, check in zip(a.claims, result.checks):
+        status = "ok" if check.ok else "CHECK: " + "; ".join(check.problems)
+        print(f"  - {claim.text} [{', '.join(claim.chunk_ids)}] {status}{' (' + check.note + ')' if check.note else ''}")
+    c = result.completion
+    print(f"{c.model} | {c.input_tokens} tokens in, {c.output_tokens} out | {c.latency_s} s")
 
 
 def cmd_eval(args) -> None:
@@ -216,22 +268,28 @@ def main(argv=None) -> None:
     s.add_argument("--embedder", default="intfloat/multilingual-e5-small",
                    help="a sentence-transformers model, embed-small (recorded vectors) or none")
     s = sub.add_parser("chunks"); s.add_argument("doc_id"); s.add_argument("--version")
-    for name in ("search", "eval"):
+    for name in ("search", "ask", "eval"):
         s = sub.add_parser(name)
         if name == "search":
             s.add_argument("query")
+        if name == "ask":
+            s.add_argument("question", help="a question ID such as Q22, or a question in quotes")
         s.add_argument("--method", default="rerank", choices=["bm25", "dense", "hybrid", "rerank"])
         s.add_argument("--k", type=int, default=5)
         s.add_argument("--audience", default="staff", choices=["staff", "public"])
         s.add_argument("--embedder", default=None, help="default: the model that built the index")
-        if name == "search":
+        if name in ("search", "ask"):
             s.add_argument("--as-of", default=None, help="YYYY-MM-DD, today, or none (no date filter); "
                            "for a question ID, its own date by default")
+        if name == "ask":
+            s.add_argument("--model", default=None)
         if name in ("search", "eval"):
             s.add_argument("--rewrite", action="store_true", help="search with a model's rewrite of the question")
+        if name == "ask":
+            s.add_argument("--closed-book", action="store_true", help="ask the model alone, without any document")
     args = p.parse_args(argv)
     {"inventory": cmd_inventory, "questions": cmd_questions, "parse": cmd_parse, "ingest": cmd_ingest,
-     "chunks": cmd_chunks, "search": cmd_search, "eval": cmd_eval}[args.command](args)
+     "chunks": cmd_chunks, "search": cmd_search, "ask": cmd_ask, "eval": cmd_eval}[args.command](args)
 
 
 if __name__ == "__main__":
