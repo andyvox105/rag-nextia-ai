@@ -40,7 +40,7 @@ jobs:
           npm --prefix frontend ci
           npm --prefix frontend run build
 
-      - name: Prepare Gradio Space bundle and push
+      - name: Prepare Gradio Space bundle and upload
         if: steps.check.outputs.configured == 'true'
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
@@ -51,6 +51,8 @@ jobs:
 
           cp app.py "$STAGE/"
           cp -r policy_assistant api corpus questions recordings "$STAGE/"
+          rm -f "$STAGE/recordings/embeddings_embed-small.npz"
+          find "$STAGE" -name ".DS_Store" -delete
           mkdir -p "$STAGE/frontend"
           cp -r frontend/dist "$STAGE/frontend/dist"
 
@@ -94,10 +96,18 @@ jobs:
           python-multipart
           EOF
 
-          cd "$STAGE"
-          git init -b main
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add .
-          git commit -m "Deploy Policy Assistant (Gradio SDK + React SPA)"
-          git push --force "https://user:${HF_TOKEN}@huggingface.co/spaces/${HF_SPACE_REPO}" main
+          python3 -m pip install --quiet --upgrade huggingface_hub
+          python3 - <<'PY' "$STAGE"
+          import os, sys
+          from huggingface_hub import HfApi
+
+          api = HfApi(token=os.environ["HF_TOKEN"])
+          api.upload_folder(
+              folder_path=sys.argv[1],
+              repo_id=os.environ["HF_SPACE_REPO"],
+              repo_type="space",
+              commit_message="Deploy Policy Assistant (Gradio SDK + React SPA)",
+              delete_patterns="*",
+          )
+          print("Uploaded successfully to", os.environ["HF_SPACE_REPO"])
+          PY
