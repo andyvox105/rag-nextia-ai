@@ -4,9 +4,9 @@
 
 **Blocked by:** 04
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Upload stores to separate uploads dir, normalizes metadata (doc_id, version) for all 3 formats, syncs index under asyncio.Lock, returns doc + chunk count
-- [ ] Invalid extension/metadata/file -> 400/422, index intact
-- [ ] DELETE uploaded doc works; built-in -> 403; missing -> 404; public/staff -> 403 on both endpoints
-- [ ] Test: upload -> ask finds it -> delete removes it
+- [x] Upload stores to separate uploads dir, normalizes metadata (doc_id, version) for all 3 formats, syncs index under asyncio.Lock, returns doc + chunk count
+- [x] Invalid extension/metadata/file -> 400/422, index intact
+- [x] DELETE uploaded doc works; built-in -> 403; missing -> 404; public/staff -> 403 on both endpoints
+- [x] Test: upload -> ask finds it -> delete removes it

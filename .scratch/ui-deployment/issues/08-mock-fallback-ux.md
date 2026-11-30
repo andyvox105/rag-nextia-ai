@@ -4,7 +4,7 @@
 
 **Blocked by:** 03, 07
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] 429/provider error notice with switch-to-Mock button that retries
-- [ ] Unrecorded-question message suggests Live or a preset
+- [x] 429/provider error notice with switch-to-Mock button that retries
+- [x] Unrecorded-question message suggests Live or a preset

@@ -4,9 +4,9 @@
 
 **Blocked by:** 02, 06
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Preset chips tagged by challenge; method/as_of/k/mode/model controls; loading state; validation
-- [ ] Answerable/Abstained, OK/CHECK:<reason> badges, notes, chunk chips
-- [ ] EvidencePanel full passage metadata; click chip scrolls+highlights
-- [ ] Footer: model, tokens, latency, mode, audience, note, dropped
+- [x] Preset chips tagged by challenge; method/as_of/k/mode/model controls; loading state; validation
+- [x] Answerable/Abstained, OK/CHECK:<reason> badges, notes, chunk chips
+- [x] EvidencePanel full passage metadata; click chip scrolls+highlights
+- [x] Footer: model, tokens, latency, mode, audience, note, dropped

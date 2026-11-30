@@ -4,9 +4,9 @@
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Live succeeds with injected fake provider up to LIVE_RATE_LIMIT_PER_HOUR (default 15)
-- [ ] 429 with retry metadata afterwards; X-Forwarded-For respected
-- [ ] ProviderError/quota mapped to structured error enabling Mock fallback
-- [ ] API key/JWT secret never in responses or logs; no test calls a real LLM
+- [x] Live succeeds with injected fake provider up to LIVE_RATE_LIMIT_PER_HOUR (default 15)
+- [x] 429 with retry metadata afterwards; X-Forwarded-For respected
+- [x] ProviderError/quota mapped to structured error enabling Mock fallback
+- [x] API key/JWT secret never in responses or logs; no test calls a real LLM

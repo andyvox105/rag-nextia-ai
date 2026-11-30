@@ -4,8 +4,8 @@
 
 **Blocked by:** 05, 06
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Table with metadata, search, filters by access/language/format
-- [ ] Drawer shows chunks; staff read-only; public tab hidden
-- [ ] Admin +Upload modal and delete (hidden for built-in)
+- [x] Table with metadata, search, filters by access/language/format
+- [x] Drawer shows chunks; staff read-only; public tab hidden
+- [x] Admin +Upload modal and delete (hidden for built-in)

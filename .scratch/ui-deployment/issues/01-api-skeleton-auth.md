@@ -4,9 +4,9 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] POST /api/auth/login returns token+user, 401 on bad credentials
-- [ ] GET /api/auth/me works with valid token; missing/tampered/expired -> 401
-- [ ] get_current_user and require_role guards exist
-- [ ] Tests via TestClient with real Store in tmp dir; 77 core tests still pass
+- [x] POST /api/auth/login returns token+user, 401 on bad credentials
+- [x] GET /api/auth/me works with valid token; missing/tampered/expired -> 401
+- [x] get_current_user and require_role guards exist
+- [x] Tests via TestClient with real Store in tmp dir; 77 core tests still pass

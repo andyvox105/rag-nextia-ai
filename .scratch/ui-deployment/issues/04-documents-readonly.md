@@ -4,8 +4,8 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] GET /api/documents with metadata + is_builtin; public sees only public docs
-- [ ] GET /api/documents/{doc_id}/chunks: 403 public->staff doc, 404 missing
-- [ ] is_builtin determined by source (built-in corpus vs uploads dir)
+- [x] GET /api/documents with metadata + is_builtin; public sees only public docs
+- [x] GET /api/documents/{doc_id}/chunks: 403 public->staff doc, 404 missing
+- [x] is_builtin determined by source (built-in corpus vs uploads dir)

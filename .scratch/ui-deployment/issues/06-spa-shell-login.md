@@ -4,9 +4,9 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Central API client attaches JWT, handles 401
-- [ ] LoginPage error on bad credentials; Quick Demo describes permissions
-- [ ] Session restored via /api/auth/me on reload
-- [ ] npm run build succeeds; Vite dev proxies /api
+- [x] Central API client attaches JWT, handles 401
+- [x] LoginPage error on bad credentials; Quick Demo describes permissions
+- [x] Session restored via /api/auth/me on reload
+- [x] npm run build succeeds; Vite dev proxies /api

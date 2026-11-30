@@ -127,7 +127,7 @@ def test_bad_as_of_is_422(client, bad):
 
 
 @pytest.mark.parametrize("body", [
-    {"question": ""}, {"question": "x" * 501}, {"k": 0}, {"k": 21}, {"method": "magic"}, {"model": "gpt-9"},
+    {"question": ""}, {"question": "   "}, {"question": "x" * 501}, {"k": 0}, {"k": 21}, {"method": "magic"}, {"model": "gpt-9"},
     {"mode": "other"},
 ])
 def test_invalid_input_is_422(client, body):

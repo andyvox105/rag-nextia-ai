@@ -2,6 +2,7 @@
 
 import os
 import re
+from dataclasses import replace
 from datetime import date
 from typing import Literal
 
@@ -47,6 +48,16 @@ class AskRequest(BaseModel):
     as_of: str = "today"          # "today", "none" or an ISO date
     mode: Literal["mock", "live"] = "mock"
     model: str | None = None
+
+    @field_validator("question")
+    @classmethod
+    def valid_question(cls, v: str) -> str:
+        stripped = v.strip()
+        if not stripped:
+            raise ValueError("question must not be blank")
+        if len(stripped) > 500:
+            raise ValueError("question must be at most 500 characters")
+        return stripped
 
     @field_validator("as_of")
     @classmethod
@@ -101,11 +112,13 @@ def _redact_secrets(text: str, *secrets: str) -> str:
 
 
 def provider_for(request: Request, body: AskRequest):
-    """Provider selection. mock: recorded replay. live: built by app.state.provider_factory(Settings.from_env())."""
+    """Provider selection. mock: recorded replay. live: built by app.state.provider_factory(live_settings)."""
     if body.mode == "mock":
         settings = Settings(provider="mock", model=body.model or "chat-small")
         return make_provider(settings), settings.model, settings
     settings = Settings.from_env()
+    if settings.provider == "mock":
+        settings = replace(settings, provider="openai_compatible")
     model = body.model or settings.model
     return _StatusCapturingProvider(request.app.state.provider_factory(settings)), model, settings
 

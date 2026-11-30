@@ -4,8 +4,8 @@
 
 **Blocked by:** 07, 08, 09
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] Dockerfile: node:20-slim SPA build, python:3.12-slim CPU torch, weights cached, uvicorn :7860
-- [ ] README updated; .dockerignore
-- [ ] Smoke test documented/run if Docker available; 77 core tests pass
+- [x] Dockerfile: node:20-slim SPA build, python:3.12-slim CPU torch, weights cached, uvicorn :7860
+- [x] README updated; .dockerignore
+- [x] Smoke test documented/run if Docker available; 77 core tests pass
