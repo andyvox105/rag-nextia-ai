@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { ApiError, askQuestion, fetchPresets } from '../api/client'
 import { ClaimList } from '../components/ClaimList'
 import { EvidencePanel, type ChunkSelection } from '../components/EvidencePanel'
@@ -60,13 +60,34 @@ function presetTagBadgeClass(tag: string): string {
   }
 }
 
+function formatRetryWait(seconds?: number): string | null {
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds <= 0) return null
+  const total = Math.ceil(seconds)
+  if (total < 60) return `${total}s`
+  const mins = Math.floor(total / 60)
+  const remSec = total % 60
+  if (mins < 60) return remSec > 0 ? `${mins}m ${remSec}s` : `${mins}m`
+  const hrs = Math.floor(mins / 60)
+  const remMin = mins % 60
+  return remMin > 0 ? `${hrs}h ${remMin}m` : `${hrs}h`
+}
+
 function classifyApiError(err: ApiError): AskErrorState {
+  const payload =
+    err.payload && typeof err.payload === 'object'
+      ? (err.payload as Record<string, unknown>)
+      : null
+  const payloadRetry =
+    typeof payload?.retry_after_s === 'number' ? payload.retry_after_s : undefined
+  const fallbackMode = payload?.fallback_mode === 'mock' ? 'mock' : undefined
+
   if (err.status === 429) {
     return {
       kind: 'rate_limit',
       message: err.detail || 'Live mode rate limit exceeded.',
-      retryAfter: err.retryAfter,
+      retryAfter: err.retryAfter ?? payloadRetry,
       status: err.status,
+      fallbackMode: fallbackMode ?? 'mock',
     }
   }
   if (err.status >= 500) {
@@ -74,12 +95,14 @@ function classifyApiError(err: ApiError): AskErrorState {
       kind: 'provider_error',
       message: err.detail || 'Upstream LLM provider error.',
       status: err.status,
+      fallbackMode: fallbackMode ?? 'mock',
     }
   }
   return {
     kind: 'generic',
     message: err.detail || `Request failed (${err.status}).`,
     status: err.status,
+    fallbackMode,
   }
 }
 
@@ -135,6 +158,7 @@ export function AskPage() {
   const [isLoading, setIsLoading] = useState(false)
   const [result, setResult] = useState<AskResponse | null>(null)
   const [selectedChunk, setSelectedChunk] = useState<ChunkSelection | null>(null)
+  const presetStripRef = useRef<HTMLDivElement | null>(null)
 
   // Load presets for the active user role
   useEffect(() => {
@@ -195,63 +219,83 @@ export function AskPage() {
     }))
   }, [])
 
-  // Hook for Ticket 08: 1-click switch to Mock mode from rate-limit / provider error banner.
-  const handleSwitchToMock = useCallback(() => {
+  const runAsk = useCallback(
+    async (overrideMode?: AskMode) => {
+      const targetMode = overrideMode ?? mode
+      const trimmed = question.trim()
+      if (trimmed.length === 0) {
+        setValidationError('Please enter a policy question (1–500 characters).')
+        return
+      }
+      if (trimmed.length > MAX_QUESTION_LEN) {
+        setValidationError(
+          `Question exceeds ${MAX_QUESTION_LEN} characters (${trimmed.length}/${MAX_QUESTION_LEN}).`,
+        )
+        return
+      }
+      if (asOfMode === 'date' && !/^\d{4}-\d{2}-\d{2}$/.test(asOfDate)) {
+        setValidationError('Please choose a valid effective date (YYYY-MM-DD).')
+        return
+      }
+      if (!Number.isInteger(k) || k < 1 || k > 20) {
+        setValidationError('Top-k passages must be a whole number between 1 and 20.')
+        return
+      }
+
+      setValidationError(null)
+      setAskError(null)
+      setIsLoading(true)
+      setSelectedChunk(null)
+
+      try {
+        const response = await askQuestion({
+          question: trimmed,
+          method,
+          k,
+          as_of: effectiveAsOf,
+          mode: targetMode,
+          ...(targetMode === 'mock' ? { model } : {}),
+        })
+        setResult(response)
+        const problemState = classifyResponseProblem(response)
+        if (problemState) {
+          setAskError(problemState)
+        }
+      } catch (err) {
+        if (err instanceof ApiError) {
+          setAskError(classifyApiError(err))
+        } else {
+          setAskError({
+            kind: 'generic',
+            message: err instanceof Error ? err.message : 'Unexpected error while running query.',
+          })
+        }
+      } finally {
+        setIsLoading(false)
+      }
+    },
+    [question, asOfMode, asOfDate, k, method, effectiveAsOf, mode, model],
+  )
+
+  const handleSwitchToMockAndRetry = useCallback(() => {
     setMode('mock')
     setAskError(null)
-  }, [])
+    if (question.trim().length > 0 && !isLoading) {
+      void runAsk('mock')
+    }
+  }, [question, isLoading, runAsk])
 
-  const runAsk = useCallback(async () => {
-    const trimmed = question.trim()
-    if (trimmed.length === 0) {
-      setValidationError('Please enter a policy question (1–500 characters).')
-      return
-    }
-    if (trimmed.length > MAX_QUESTION_LEN) {
-      setValidationError(`Question exceeds ${MAX_QUESTION_LEN} characters (${trimmed.length}/${MAX_QUESTION_LEN}).`)
-      return
-    }
-    if (asOfMode === 'date' && !/^\d{4}-\d{2}-\d{2}$/.test(asOfDate)) {
-      setValidationError('Please choose a valid effective date (YYYY-MM-DD).')
-      return
-    }
-    if (!Number.isInteger(k) || k < 1 || k > 20) {
-      setValidationError('Top-k passages must be a whole number between 1 and 20.')
-      return
-    }
-
-    setValidationError(null)
+  const handleSwitchToLiveAndRetry = useCallback(() => {
+    setMode('live')
     setAskError(null)
-    setIsLoading(true)
-    setSelectedChunk(null)
-
-    try {
-      const response = await askQuestion({
-        question: trimmed,
-        method,
-        k,
-        as_of: effectiveAsOf,
-        mode,
-        ...(mode === 'mock' ? { model } : {}),
-      })
-      setResult(response)
-      const problemState = classifyResponseProblem(response)
-      if (problemState) {
-        setAskError(problemState)
-      }
-    } catch (err) {
-      if (err instanceof ApiError) {
-        setAskError(classifyApiError(err))
-      } else {
-        setAskError({
-          kind: 'generic',
-          message: err instanceof Error ? err.message : 'Unexpected error while running query.',
-        })
-      }
-    } finally {
-      setIsLoading(false)
+    if (question.trim().length > 0 && !isLoading) {
+      void runAsk('live')
     }
-  }, [question, asOfMode, asOfDate, k, method, effectiveAsOf, mode, model])
+  }, [question, isLoading, runAsk])
+
+  const handleFocusPresets = useCallback(() => {
+    presetStripRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }, [])
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault()
@@ -276,8 +320,13 @@ export function AskPage() {
     return { total: claims.length, ok: okCount, issues: claims.length - okCount }
   }, [result])
 
-  // Reference handleSwitchToMock so Ticket 08 can wire it directly without unused-var lint errors.
-  void handleSwitchToMock
+  const retryWaitLabel = formatRetryWait(askError?.retryAfter)
+  const showMockFallbackAction =
+    askError !== null &&
+    (askError.kind === 'rate_limit' ||
+      askError.kind === 'provider_quota' ||
+      askError.kind === 'provider_error' ||
+      askError.fallbackMode === 'mock')
 
   return (
     <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
@@ -304,7 +353,7 @@ export function AskPage() {
         <section className="space-y-5 lg:col-span-7" aria-label="Query and Answer">
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
             {/* Preset Challenge Strip */}
-            <div className="mb-4">
+            <div ref={presetStripRef} className="mb-4">
               <div className="mb-2 flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
                   Preset RAG Challenges
@@ -580,24 +629,84 @@ export function AskPage() {
             </form>
           </div>
 
-          {/* Ticket 08 hook: enhance rate_limit / provider_error Mock fallback banner & recording_not_found guidance */}
           {askError && (
             <div
               role="alert"
-              className="rounded-2xl border border-amber-200 bg-amber-50 px-5 py-4 text-sm text-amber-900 shadow-xs"
+              className={`rounded-2xl border px-5 py-4 text-sm shadow-xs ${
+                askError.kind === 'recording_not_found'
+                  ? 'border-sky-200 bg-sky-50 text-sky-950'
+                  : 'border-amber-200 bg-amber-50 text-amber-950'
+              }`}
             >
-              <p className="font-semibold">
-                {askError.kind === 'rate_limit'
-                  ? 'Live mode rate limit reached'
-                  : askError.kind === 'provider_quota'
-                    ? 'Upstream LLM quota exceeded'
-                    : askError.kind === 'recording_not_found'
-                      ? 'No Mock recording found'
-                      : askError.kind === 'provider_error'
-                        ? 'LLM provider error'
-                        : 'Request error'}
-              </p>
-              <p className="mt-1 text-xs leading-relaxed text-amber-800">{askError.message}</p>
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="font-semibold">
+                      {askError.kind === 'rate_limit'
+                        ? 'Live mode rate limit reached'
+                        : askError.kind === 'provider_quota'
+                          ? 'Upstream LLM quota exceeded'
+                          : askError.kind === 'recording_not_found'
+                            ? 'No Mock recording found for this query'
+                            : askError.kind === 'provider_error'
+                              ? 'LLM provider unavailable'
+                              : 'Request error'}
+                    </p>
+                    {askError.kind === 'rate_limit' && retryWaitLabel && (
+                      <span className="rounded-full bg-amber-200/70 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
+                        Retry in {retryWaitLabel}
+                      </span>
+                    )}
+                  </div>
+                  <p
+                    className={`mt-1 text-xs leading-relaxed ${
+                      askError.kind === 'recording_not_found' ? 'text-sky-900/90' : 'text-amber-900/90'
+                    }`}
+                  >
+                    {askError.kind === 'recording_not_found'
+                      ? 'Mock mode only replays pre-recorded answers for curated questions and matching effective dates. Switch to Live mode to query the LLM directly, or pick one of the preset RAG challenges.'
+                      : askError.message}
+                  </p>
+                  {askError.kind === 'recording_not_found' && askError.message && (
+                    <p className="mt-1 font-mono text-[11px] text-sky-800/80">{askError.message}</p>
+                  )}
+                </div>
+
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  {showMockFallbackAction && (
+                    <button
+                      type="button"
+                      disabled={isLoading}
+                      onClick={handleSwitchToMockAndRetry}
+                      className="inline-flex items-center justify-center rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      Switch to Mock &amp; Retry
+                    </button>
+                  )}
+
+                  {askError.kind === 'recording_not_found' && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={isLoading}
+                        onClick={handleSwitchToLiveAndRetry}
+                        className="inline-flex items-center justify-center rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        Switch to Live &amp; Retry
+                      </button>
+                      {presets.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleFocusPresets}
+                          className="inline-flex items-center justify-center rounded-lg border border-sky-300 bg-white px-3 py-2 text-xs font-semibold text-sky-900 transition-colors hover:bg-sky-100"
+                        >
+                          Pick a Preset
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+              </div>
             </div>
           )}
 
