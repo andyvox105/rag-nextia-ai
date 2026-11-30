@@ -1,0 +1,140 @@
+import type { LoginResponse, MeResponse } from '../types'
+
+const TOKEN_STORAGE_KEY = 'policy_assistant_token'
+
+export class ApiError extends Error {
+  status: number
+  detail: string
+  retryAfter?: number
+  payload?: unknown
+
+  constructor(status: number, detail: string, options?: { retryAfter?: number; payload?: unknown }) {
+    super(detail)
+    this.name = 'ApiError'
+    this.status = status
+    this.detail = detail
+    this.retryAfter = options?.retryAfter
+    this.payload = options?.payload
+  }
+}
+
+type UnauthorizedHandler = () => void
+
+let onUnauthorized: UnauthorizedHandler | null = null
+
+export function setOnUnauthorized(handler: UnauthorizedHandler | null): void {
+  onUnauthorized = handler
+}
+
+export function getToken(): string | null {
+  try {
+    return window.localStorage.getItem(TOKEN_STORAGE_KEY)
+  } catch {
+    return null
+  }
+}
+
+export function setToken(token: string): void {
+  try {
+    window.localStorage.setItem(TOKEN_STORAGE_KEY, token)
+  } catch {
+    // Ignore storage errors in restricted browsing contexts.
+  }
+}
+
+export function clearToken(): void {
+  try {
+    window.localStorage.removeItem(TOKEN_STORAGE_KEY)
+  } catch {
+    // Ignore storage errors in restricted browsing contexts.
+  }
+}
+
+export interface ApiFetchOptions extends RequestInit {
+  /** Skip attaching Authorization header and skip triggering global 401 redirect. */
+  skipAuth?: boolean
+}
+
+async function parseErrorBody(response: Response): Promise<{ detail: string; payload?: unknown }> {
+  const contentType = response.headers.get('content-type') || ''
+  if (contentType.includes('application/json')) {
+    try {
+      const data = await response.json()
+      if (typeof data?.detail === 'string') {
+        return { detail: data.detail, payload: data }
+      }
+      if (Array.isArray(data?.detail) && data.detail.length > 0) {
+        const first = data.detail[0]
+        const msg = typeof first?.msg === 'string' ? first.msg : JSON.stringify(first)
+        return { detail: msg, payload: data }
+      }
+      if (typeof data?.message === 'string') {
+        return { detail: data.message, payload: data }
+      }
+      return { detail: response.statusText || `HTTP ${response.status}`, payload: data }
+    } catch {
+      return { detail: response.statusText || `HTTP ${response.status}` }
+    }
+  }
+  const text = await response.text().catch(() => '')
+  return { detail: text || response.statusText || `HTTP ${response.status}` }
+}
+
+export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): Promise<T> {
+  const { skipAuth = false, headers: rawHeaders, ...rest } = options
+  const headers = new Headers(rawHeaders)
+
+  if (!skipAuth) {
+    const token = getToken()
+    if (token && !headers.has('Authorization')) {
+      headers.set('Authorization', `Bearer ${token}`)
+    }
+  }
+
+  if (rest.body && !(rest.body instanceof FormData) && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json')
+  }
+
+  const response = await fetch(path, { ...rest, headers })
+
+  if (!response.ok) {
+    const { detail, payload } = await parseErrorBody(response)
+    const retryHeader = response.headers.get('retry-after')
+    const retryAfter = retryHeader ? Number(retryHeader) : undefined
+
+    if (response.status === 401 && !skipAuth) {
+      clearToken()
+      onUnauthorized?.()
+    }
+
+    throw new ApiError(response.status, detail, {
+      retryAfter: Number.isFinite(retryAfter) ? retryAfter : undefined,
+      payload,
+    })
+  }
+
+  if (response.status === 204) {
+    return undefined as T
+  }
+
+  return (await response.json()) as T
+}
+
+export async function apiUpload<T>(path: string, formData: FormData): Promise<T> {
+  return apiFetch<T>(path, {
+    method: 'POST',
+    body: formData,
+  })
+}
+
+export async function loginRequest(email: string, password: string): Promise<LoginResponse> {
+  return apiFetch<LoginResponse>('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ email, password }),
+    skipAuth: true,
+  })
+}
+
+export async function fetchMe(): Promise<MeResponse> {
+  return apiFetch<MeResponse>('/api/auth/me')
+}
