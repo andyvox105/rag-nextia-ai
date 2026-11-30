@@ -38,7 +38,7 @@ export interface AskRequest {
   k: number
   as_of: string
   mode: AskMode
-  model: MockModel
+  model?: MockModel | null
 }
 
 export interface ClaimCheck {
@@ -90,6 +90,7 @@ export interface AskResponse {
   meta: AskMeta
   problem: string | null
   error?: string
+  fallback_mode?: 'mock'
 }
 
 export interface DocumentRecord {

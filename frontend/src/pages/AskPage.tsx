@@ -16,13 +16,19 @@ const DEFAULT_CUSTOM_DATE = '2026-10-09'
 
 type AsOfMode = 'today' | 'date' | 'none'
 
-export type AskErrorKind = 'rate_limit' | 'provider_error' | 'recording_not_found' | 'generic'
+export type AskErrorKind =
+  | 'rate_limit'
+  | 'provider_quota'
+  | 'provider_error'
+  | 'recording_not_found'
+  | 'generic'
 
 export interface AskErrorState {
   kind: AskErrorKind
   message: string
   retryAfter?: number
   status?: number
+  fallbackMode?: 'mock'
 }
 
 const METHOD_OPTIONS: { value: RetrievalMethod; label: string }[] = [
@@ -85,10 +91,18 @@ function classifyResponseProblem(response: AskResponse): AskErrorState | null {
       message: response.problem,
     }
   }
+  if (response.error === 'provider_quota') {
+    return {
+      kind: 'provider_quota',
+      message: response.problem,
+      fallbackMode: response.fallback_mode,
+    }
+  }
   if (response.error === 'provider_error') {
     return {
       kind: 'provider_error',
       message: response.problem,
+      fallbackMode: response.fallback_mode,
     }
   }
   return {
@@ -218,7 +232,7 @@ export function AskPage() {
         k,
         as_of: effectiveAsOf,
         mode,
-        model,
+        ...(mode === 'mock' ? { model } : {}),
       })
       setResult(response)
       const problemState = classifyResponseProblem(response)
@@ -575,11 +589,13 @@ export function AskPage() {
               <p className="font-semibold">
                 {askError.kind === 'rate_limit'
                   ? 'Live mode rate limit reached'
-                  : askError.kind === 'recording_not_found'
-                    ? 'No Mock recording found'
-                    : askError.kind === 'provider_error'
-                      ? 'LLM provider error'
-                      : 'Request error'}
+                  : askError.kind === 'provider_quota'
+                    ? 'Upstream LLM quota exceeded'
+                    : askError.kind === 'recording_not_found'
+                      ? 'No Mock recording found'
+                      : askError.kind === 'provider_error'
+                        ? 'LLM provider error'
+                        : 'Request error'}
               </p>
               <p className="mt-1 text-xs leading-relaxed text-amber-800">{askError.message}</p>
             </div>
