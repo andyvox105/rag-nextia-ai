@@ -10,7 +10,6 @@ from pydantic import BaseModel, Field, field_validator
 from policy_assistant.assistant import ask
 from policy_assistant.config import Settings, make_provider
 from policy_assistant.evaluate import load_questions
-from policy_assistant.providers import ProviderError, RecordingNotFound
 from policy_assistant.search import METHODS
 
 from .auth import User, audience_for, get_current_user

@@ -50,12 +50,12 @@ def test_presets_are_the_five_curated_questions(client, role):
 
 def test_staff_only_presets_are_hidden_from_public(client, monkeypatch):
     import api.routes_ask as routes
-    monkeypatch.setattr(routes, "PRESET_IDS", ("Q22", "Q02"))   # Q02 is not public_ok
+    monkeypatch.setattr(routes, "PRESET_IDS", ("Q22", "Q43"))   # Q43 is not public_ok
     from policy_assistant.evaluate import load_questions
-    assert not load_questions()["Q02"].public_ok
+    assert not load_questions()["Q43"].public_ok
     pub = [p["id"] for p in client.get("/api/questions/presets", headers=headers(client, "public")).json()]
     stf = [p["id"] for p in client.get("/api/questions/presets", headers=headers(client, "staff")).json()]
-    assert pub == ["Q22"] and stf == ["Q22", "Q02"]
+    assert pub == ["Q22"] and stf == ["Q22", "Q43"]
 
 
 # --- ask
