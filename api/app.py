@@ -9,6 +9,7 @@ from policy_assistant.config import Settings, make_provider
 from policy_assistant.documents import CORPUS
 
 from .auth import default_secret
+from .ratelimit import WINDOW_S, SlidingWindowRateLimiter, default_rate_limit_per_hour
 from .routes_ask import router as ask_router
 from .routes_auth import router as auth_router
 from .routes_documents import router as documents_router
@@ -48,7 +49,9 @@ def create_app(index_path=None, corpus_dir=None, uploads_dir=None, jwt_secret=No
     app.state.index_path, app.state.corpus_dir, app.state.uploads_dir = index_path, corpus_dir, uploads_dir
     app.state.jwt_secret = jwt_secret or default_secret()
     app.state.provider_factory = provider_factory or (lambda settings=None: make_provider(settings or Settings.from_env()))
-    app.state.rate_limit_per_hour = rate_limit_per_hour
+    limit = default_rate_limit_per_hour() if rate_limit_per_hour is None else rate_limit_per_hour
+    app.state.rate_limit_per_hour = limit
+    app.state.rate_limiter = SlidingWindowRateLimiter(limit=limit, window_s=WINDOW_S)
     app.include_router(auth_router, prefix="/api/auth")
     app.include_router(ask_router, prefix="/api")
     app.include_router(documents_router, prefix="/api/documents")
