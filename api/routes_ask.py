@@ -1,18 +1,22 @@
 """GET /api/questions/presets and POST /api/ask. The audience always comes from the verified JWT role."""
 
+import os
 import re
 from datetime import date
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, Field, field_validator
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from policy_assistant.assistant import ask
 from policy_assistant.config import Settings, make_provider
 from policy_assistant.evaluate import load_questions
+from policy_assistant.providers import ProviderError
 from policy_assistant.search import METHODS
 
 from .auth import User, audience_for, get_current_user
+from .ratelimit import client_ip
 
 router = APIRouter(tags=["ask"])
 
@@ -42,7 +46,7 @@ class AskRequest(BaseModel):
     k: int = Field(default=5, ge=1, le=20)
     as_of: str = "today"          # "today", "none" or an ISO date
     mode: Literal["mock", "live"] = "mock"
-    model: Literal[MOCK_MODELS] = "chat-small"
+    model: str | None = None
 
     @field_validator("as_of")
     @classmethod
@@ -54,12 +58,56 @@ class AskRequest(BaseModel):
         date.fromisoformat(v)
         return v
 
+    @model_validator(mode="after")
+    def valid_model(self) -> "AskRequest":
+        if self.mode == "mock":
+            if self.model is None:
+                self.model = "chat-small"
+            elif self.model not in MOCK_MODELS:
+                raise ValueError(f"model must be one of {MOCK_MODELS} in mock mode")
+        return self
+
+
+QUOTA_MARKERS = ("http 429", "http 402", "rate limit", "rate_limit", "too many requests", "quota", "insufficient_quota")
+
+
+class _StatusCapturingProvider:
+    """Thin wrapper around a live provider to preserve ProviderError.status without touching policy_assistant."""
+
+    def __init__(self, inner):
+        self._inner = inner
+        self.last_status: int | None = None
+
+    def complete(self, request: dict):
+        try:
+            return self._inner.complete(request)
+        except ProviderError as e:
+            self.last_status = e.status
+            raise
+
+
+def _is_quota_error(status: int | None, message: str) -> bool:
+    if status in (402, 429):
+        return True
+    lower = message.lower()
+    return any(m in lower for m in QUOTA_MARKERS)
+
+
+def _redact_secrets(text: str, *secrets: str) -> str:
+    for secret in secrets:
+        if secret and len(secret) >= 4:
+            text = text.replace(secret, "[REDACTED]")
+    return text
+
 
 def provider_for(request: Request, body: AskRequest):
-    """Provider selection. mock: the recorded replay. live: built by the app's provider_factory (ticket 03)."""
+    """Provider selection. mock: recorded replay. live: built by app.state.provider_factory(Settings.from_env())."""
     if body.mode == "mock":
-        return make_provider(Settings(provider="mock", model=body.model))
-    raise HTTPException(501, "Live mode is not available yet")
+        settings = Settings(provider="mock", model=body.model or "chat-small")
+        return make_provider(settings), settings.model, settings
+    settings = Settings.from_env()
+    model = body.model or settings.model
+    return _StatusCapturingProvider(request.app.state.provider_factory(settings)), model, settings
 
 
 def chunk_json(c) -> dict:
@@ -70,13 +118,42 @@ def chunk_json(c) -> dict:
 
 @router.post("/ask")
 def ask_endpoint(body: AskRequest, request: Request, user: User = Depends(get_current_user)):
+    if body.mode == "live":
+        decision = request.app.state.rate_limiter.check(client_ip(request))
+        if not decision.allowed:
+            return JSONResponse(
+                status_code=429,
+                headers={"Retry-After": str(decision.retry_after_s)},
+                content={
+                    "error": "rate_limit_exceeded",
+                    "detail": (f"Live mode rate limit exceeded ({decision.limit} requests/hour). "
+                               "Retry later or switch to Mock mode."),
+                    "retry_after_s": decision.retry_after_s,
+                    "limit": decision.limit,
+                    "window_s": decision.window_s,
+                    "fallback_mode": "mock",
+                },
+            )
     audience = audience_for(user)
     as_of = date.today().isoformat() if body.as_of in ("today", "none") else body.as_of
-    provider = provider_for(request, body)
-    result = ask(body.question, as_of, request.app.state.retriever, provider, body.model, body.method, body.k,
+    try:
+        provider, model, settings = provider_for(request, body)
+    except (ProviderError, ValueError) as e:
+        status = e.status if isinstance(e, ProviderError) else None
+        problem = _redact_secrets(str(e), os.environ.get("ASSISTANT_API_KEY", ""), request.app.state.jwt_secret)
+        return {
+            "answer": None,
+            "context": {"tokens": 0, "chunks": [], "dropped": []},
+            "meta": {"model": body.model or "", "input_tokens": 0, "output_tokens": 0, "latency_s": 0.0,
+                     "note": "", "mode": body.mode, "audience": audience},
+            "problem": problem,
+            "error": "provider_quota" if _is_quota_error(status, problem) else "provider_error",
+            "fallback_mode": "mock",
+        }
+    result = ask(body.question, as_of, request.app.state.retriever, provider, model, body.method, body.k,
                  audience=audience, use_date_filter=body.as_of != "none")
     completion = result.completion
-    meta = {"model": getattr(completion, "model", body.model), "input_tokens": getattr(completion, "input_tokens", 0),
+    meta = {"model": getattr(completion, "model", model), "input_tokens": getattr(completion, "input_tokens", 0),
             "output_tokens": getattr(completion, "output_tokens", 0), "latency_s": getattr(completion, "latency_s", 0.0),
             "note": getattr(completion, "note", ""), "mode": body.mode, "audience": audience}
     answer = None
@@ -84,11 +161,18 @@ def ask_endpoint(body: AskRequest, request: Request, user: User = Depends(get_cu
         answer = {"answerable": result.answer.answerable, "answer": result.answer.answer,
                   "claims": [{"text": c.text, "chunk_ids": list(c.chunk_ids), "ok": c.ok, "problems": c.problems,
                               "note": c.note} for c in result.checks]}
+    problem = _redact_secrets(result.problem, settings.api_key, request.app.state.jwt_secret) if result.problem else ""
     out = {"answer": answer,
            "context": {"tokens": result.context.tokens, "chunks": [chunk_json(c) for c in result.context.chunks],
                        "dropped": [{"chunk_id": i, "reason": r} for i, r in result.context.dropped]},
-           "meta": meta, "problem": result.problem}
-    if result.problem:
-        out["error"] = "recording_not_found" if body.mode == "mock" and "No recording" in result.problem \
-            else "provider_error"
+           "meta": meta, "problem": problem}
+    if problem:
+        if body.mode == "mock" and "No recording" in problem:
+            out["error"] = "recording_not_found"
+        elif body.mode == "live":
+            status = getattr(provider, "last_status", None)
+            out["error"] = "provider_quota" if _is_quota_error(status, problem) else "provider_error"
+            out["fallback_mode"] = "mock"
+        else:
+            out["error"] = "provider_error"
     return out

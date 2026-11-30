@@ -37,9 +37,6 @@ def client(tmp_path_factory):
     app = create_app(index_path=tmp / "index.sqlite", corpus_dir=CORPUS / "documents", uploads_dir=uploads,
                      jwt_secret=SECRET)
     with TestClient(app) as c:
-        # an uploaded document lives in the same index, with a source under the uploads dir
-        app.state.store.add_document(uploads / "uploaded-staff-note.md", "uploads/uploaded-staff-note.md",
-                                     "structure", app.state.embedder)
         yield c
 
 
