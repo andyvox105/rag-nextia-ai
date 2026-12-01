@@ -8,76 +8,152 @@ app_port: 7860
 pinned: false
 ---
 
-# Larkfield Policy Assistant — RAG from Scratch
+# Larkfield Policy Assistant — Production-Ready Enterprise RAG
 
-A Retrieval-Augmented Generation (RAG) system built from first principles to answer employee and customer questions using Larkfield's enterprise policy documentation with strict claim-level citation verification, temporal (`as_of`) filtering, RBAC audience enforcement, and zero hallucination.
-
-In addition to the core Python CLI and evaluation harness (`policy_assistant/`), this repository includes a full-stack **Web UI & REST API** (`api/` + `frontend/`) packaged as a single Docker container for **Hugging Face Spaces** deployment.
+> **Live Demo:** [https://nguyet23-rag-nextai.hf.space](https://nguyet23-rag-nextai.hf.space) (Hugging Face Space: [Nguyet23/rag-nextai](https://huggingface.co/spaces/Nguyet23/rag-nextai))
 
 ---
 
-## Web Application & Hugging Face Spaces Deployment
+## 1. Problem Statement
 
-### Single-Container Architecture
+Enterprise policy assistants fail in production for four predictable reasons:
+1. **Stale policy hallucinations** — answering with an outdated policy version instead of the version effective on the relevant date (`as_of`).
+2. **Authorization leaks** — retrieving internal staff procedures for external customers when access control is only enforced in the UI instead of the retrieval layer.
+3. **Unverifiable claims** — citing real document IDs while fabricating numbers or rules not present in the retrieved passages.
+4. **Demo/production abuse** — public endpoints exposed to oversized PDFs, corpus deletion, or unbounded LLM API spend.
+
+**Larkfield Policy Assistant** solves all four from first principles in Python 3.12 + FastAPI + React/TypeScript — with zero external vector-database or Redis dependencies, full offline replayability, and automated `pytest` coverage.
+
+---
+
+## 2. 30-Second Quick Demo Guide
+
+Open the [Live Demo](https://nguyet23-rag-nextai.hf.space) — you land directly in the **Ask** workspace with a default **Public** session (no login gate):
+
+1. **Test RBAC Isolation (`[Test RBAC Isolation]` — Q51):** Click `[Test RBAC Isolation]` while on **Public** → `0` staff chunks retrieved. Click **Staff** in the top-right 1-click Role Switcher → ask again → retrieves internal `staff-discount-and-perks` policy with verified citations.
+2. **Test Temporal Versioning (`[Test Temporal as_of]` — Q22):** Compare return windows before vs. after `2026-11-01` (`returns-policy v3` 30 days vs. `v4` 45 days).
+3. **Test Claim-Level Citation Audit (`[Test Citation Audit]` — Q32):** Inspect per-claim verification badges and click any chunk ID to open the exact source passage in `EvidencePanel`.
+4. **Inspect Architecture & Benchmarks:** Click **Architecture & Eval** in the header to view the live pipeline flow, measured Recall@5 / MRR@5 / P95 latency table, RBAC pass rate, and active guardrails.
+5. **Test Admin Upload & Guardrails:** Switch to **Admin** → open **Documents** → upload a `.md`, `.html`, or `.pdf` (≤ 1 MB, ≤ 5 PDF pages) and query it immediately. Built-in corpus policies are immutable (`403` protected); demo uploads auto-clean after 60 minutes.
+
+---
+
+## 3. Key Engineering Highlights & Architectural Trade-offs
+
+| Decision | Choice Made | Trade-off & Rationale |
+|---|---|---|
+| **Storage & Search** | Single-file **SQLite FTS5 (BM25)** + **NumPy L2-normalized Dense** + **RRF** | Zero infrastructure cost vs. Elasticsearch/Pinecone; sub-15 ms P95 hybrid latency on enterprise policy corpora while preserving exact product-code matching (`exact-code` Recall@5 = 1.000). |
+| **Access & Time Filtering** | **Pre-retrieval** `audience` + `as_of` SQL filtering (`filters.py`) | Eliminates post-hoc leak risk and prevents forbidden or expired chunks from consuming top-k slots (`100%` RBAC pass rate, `0` leaks). |
+| **Reranking** | Multilingual Cross-Encoder (`mmarco-mMiniLMv2-L12-H384-v1`) on top-20 | Lifts **MRR@5** from `0.745` → **`0.831`** at the cost of CPU latency (~3.6s P95 on CPU); ideal when rank-1 accuracy and tight context budgets matter. |
+| **Citation Verification** | Deterministic claim-level audit (`cite.py`) over structured JSON | Verifies every claim's chunk IDs, numbers, and lexical overlap without paying for a second LLM-as-a-judge call (**96.7%** claim grounding precision). |
+| **Demo Rate Limiting** | Thread-safe in-memory `MultiWindowRateLimiter` (`ratelimit.py`) | Zero Redis dependency for single-container deployment; enforces `10 req/min & 30 req/day` (Live Ask) and `2 uploads/day` per IP (`X-Forwarded-For` aware) with 1-click Mock fallback. |
+
+---
+
+## 4. System Architecture
 
 ```
-Browser (React + TypeScript + Vite + Tailwind SPA)
-   │  GET /  (static bundle + SPA fallback)
-   │  POST/GET/DELETE /api/*  (Bearer JWT)
+Browser (React 18 + TypeScript + Vite + Tailwind SPA)
+   │  GET /                 (Pre-built SPA + Default Public Session + 1-click Role Switcher)
+   │  POST /api/ask         (Bearer HS256 JWT + Per-IP 10/min & 30/day Live Rate Limiter)
+   │  GET/POST/DEL /api/documents (RBAC + 1 MB / 5-page PDF / Magic-Bytes + 60m TTL Cleanup)
+   │  GET /api/meta/benchmarks    (Live Pipeline & Benchmark Telemetry)
    ▼
-FastAPI Backend (api/app.py — Uvicorn on port 7860)
-   ├── Auth & RBAC (HS256 JWT, server-enforced audience)
-   ├── Per-IP Sliding-Window Rate Limiter (Live mode, default 15 req/hr/IP)
-   ├── Hybrid Mode Router (Mock replay vs OpenAI-compatible Live LLM)
-   ├── Document Lifecycle Service (upload .md/.html/.pdf + asyncio.Lock sync)
-   └── Singleton Lifespan: Store (SQLite) + LocalEmbedder + Reranker + Retriever
+FastAPI Backend (api/app.py — Port 7860)
+   ├── 1. Optional LLM Query Rewriting (rewrite.py)
+   ├── 2. Pre-Retrieval RBAC & Temporal Filter (filters.py: audience + as_of)
+   ├── 3. Dual Retrieval: SQLite FTS5 (BM25) + multilingual-e5-small (NumPy Cosine)
+   ├── 4. Reciprocal Rank Fusion (RRF, k=60, top-20 candidates)
+   ├── 5. Cross-Encoder Reranking (mmarco-mMiniLMv2-L12-H384-v1 → top-k)
+   └── 6. Structured Answer Generation + Deterministic Claim Audit (cite.py)
 ```
 
-### Demo Accounts (1-Click Quick Login)
+---
+
+## 5. Quantitative Evaluation Benchmarks
+
+Reproducible via `.venv/bin/python scripts/benchmark.py` (saved in [docs/benchmarks.json](docs/benchmarks.json)) on the frozen **67-question** benchmark (**59** answerable scored questions + **8** unanswerable abstention checks, `k = 5`, `audience = staff`):
+
+### Retrieval Comparison (`k = 5`)
+
+| Method | `hit@5` | `Recall@5` | `Precision@5` | `MRR@5` | P95 Latency (CPU) |
+|---|---:|---:|---:|---:|---:|
+| `bm25` (SQLite FTS5) | 0.831 | 0.771 | 0.207 | 0.655 | 0.5 ms |
+| `dense` (`multilingual-e5-small`) | 0.915 | 0.862 | 0.234 | 0.769 | 10.8 ms |
+| `hybrid` (BM25 + Dense + RRF) | 0.864 | 0.811 | 0.220 | 0.745 | 11.7 ms |
+| **`rerank` (Hybrid top-20 → Cross-Encoder)** | **0.898** | **0.856** | **0.231** | **0.831** | 3599.0 ms |
+
+### Retrieval Trade-off Across `k` (`rerank`)
+
+| `k` | `hit@k` | `Recall@k` | `Precision@k` | `MRR@k` |
+|---:|---:|---:|---:|---:|
+| `1` | 0.797 | 0.641 | 0.797 | 0.797 |
+| `5` (Default) | 0.898 | 0.856 | 0.231 | 0.831 |
+| `10` | 0.966 | 0.921 | 0.125 | 0.840 |
+
+### Security & Grounding Metrics
+
+- **RBAC Security Pass Rate:** **`100.0%`** (`0` staff-chunk leaks across `8/8` staff-only queries evaluated under `audience="public"`).
+- **Citation Grounding Precision (`cite.py`):** **`96.7%`** (`89 / 92` claims verified across `67` audited answers).
+- **Automated Test Suite:** `165+` passing `pytest` unit & HTTP integration tests covering parsing, chunking, retrieval, citation audit, JWT/RBAC, upload guardrails, TTL cleanup, and multi-window rate limiting.
+
+---
+
+## 6. Production Demo Guardrails & Environment Variables
+
+- **Immutable Built-in Corpus:** System policies carry `is_system_doc: true` and return `403` on delete.
+- **Upload Guardrails:** Max `1 MB` (`413`), max `5 PDF pages` (`400`), real MIME/magic-bytes validation (`.md`, `.html`, `.pdf`), and automated **60-minute TTL cleanup** removing expired demo uploads from disk and SQLite.
+- **Quota & Secret Protection:** Per-IP multi-window rate limiting (`10/min` & `30/day` for Live Ask; `2/day` for Uploads), `500`-char question cap, and automatic `[REDACTED]` secret scrubbing on all upstream error messages.
+- **Infrastructure Hard Quota (Recommended):** Configure a **Hard Quota / Budget Alert** directly in Google AI Studio or Google Cloud Console for `ASSISTANT_API_KEY` as a billing-level circuit breaker.
+
+### Demo Accounts (1-Click Quick Switch or `/login`)
 
 | Role | Email | Password | Permissions |
 |---|---|---|---|
-| **Public** | `public@demo.local` | `public-demo` | Ask with server-enforced `audience="public"`; public-safe presets only; cannot read `staff` documents or manage corpus |
-| **Staff** | `staff@demo.local` | `staff-demo` | Ask with `audience="staff"` across all documents; read-only Documents inventory & chunk inspector |
-| **Admin** | `admin@demo.local` | `admin-demo` | All Staff capabilities + upload `.md`/`.html`/`.pdf` documents with metadata + delete uploaded documents (built-in corpus is protected with `403`) |
-
-### Environment Variables & Hugging Face Spaces Secrets
-
-Configure these in **Space Settings → Variables and secrets** (or `.env` locally):
+| **Public** | `public@demo.local` | `public-demo` | Default guest session (`audience="public"`); public policies only |
+| **Staff** | `staff@demo.local` | `staff-demo` | All public + internal staff policies; read-only Documents & chunk inspector |
+| **Admin** | `admin@demo.local` | `admin-demo` | Full Staff access + upload `.md`/`.html`/`.pdf` (≤ 1 MB, ≤ 5 PDF pages) + delete demo uploads |
 
 | Variable | Type | Default | Description |
 |---|---|---|---|
-| `ASSISTANT_API_KEY` | **Secret** | *(none)* | Upstream LLM API key for `Live` mode (server-only, never exposed to client) |
-| `JWT_SECRET` | **Secret** | dev fallback | HS256 signing key for session JWTs (≥ 32 bytes recommended in production) |
-| `ASSISTANT_PROVIDER` | Variable | `mock` | Default provider (`openai_compatible` for Live LLM, `mock` for offline replay) |
-| `ASSISTANT_BASE_URL` | Variable | *(none)* | OpenAI-compatible endpoint base URL (e.g., Gemini, OpenAI, Ollama) |
-| `ASSISTANT_MODEL` | Variable | `chat-small` | Live LLM model identifier |
-| `ASSISTANT_TIMEOUT_S` | Variable | `60` | Upstream LLM request timeout in seconds |
-| `LIVE_RATE_LIMIT_PER_HOUR` | Variable | `15` | Per-IP sliding-window hourly limit for `Live` mode (`429` offers 1-click Mock fallback) |
+| `ASSISTANT_API_KEY` | **Secret** | *(none)* | Upstream LLM API key for `Live` mode (server-only) |
+| `JWT_SECRET` | **Secret** | dev fallback | HS256 signing key (≥ 32 bytes in production) |
+| `ASSISTANT_PROVIDER` | Variable | `mock` | `openai_compatible` for Live LLM, `mock` for offline replay |
+| `ASSISTANT_BASE_URL` | Variable | *(none)* | OpenAI-compatible endpoint URL (Gemini, OpenAI, Ollama) |
+| `ASSISTANT_MODEL` | Variable | `chat-small` | Live LLM model identifier (e.g. `gemini-2.5-flash`) |
+| `LIVE_RATE_LIMIT_PER_MINUTE` | Variable | `10` | Per-IP Live Ask burst limit per minute |
+| `LIVE_RATE_LIMIT_PER_DAY` | Variable | `30` | Per-IP Live Ask daily quota |
+| `UPLOAD_RATE_LIMIT_PER_DAY` | Variable | `2` | Per-IP Admin upload daily quota |
 
-> **Note on HF Spaces Ephemeral Storage**: Uploaded documents are stored in `/app/uploads` separately from the built-in corpus so demo uploads can be tested and deleted safely without altering the core 36 policy documents. Container storage resets on Space rebuild/restart.
+---
 
-### Running Locally (Web UI + API)
+## 7. Running Locally & CLI Usage
 
 ```bash
-# 1. Install Python + API dependencies
+# 1. Install dependencies (Python 3.12+)
+python3.12 -m venv .venv && source .venv/bin/activate
 python -m pip install -r requirements.txt -r requirements-api.txt
 
-# 2. Start the FastAPI backend (port 8000)
-uvicorn api.app:create_app --factory --reload --port 8000
+# 2. Run full test suite (offline, deterministic)
+ASSISTANT_PROVIDER=mock ASSISTANT_MODEL=chat-small python -m pytest
 
-# 3. In a second terminal, start the Vite dev server (proxies /api -> :8000)
-npm --prefix frontend ci
-npm --prefix frontend run dev
+# 3. Run quantitative benchmark script
+python scripts/benchmark.py
+
+# 4. Start FastAPI backend (:8000) + React Vite dev server (:5173)
+uvicorn api.app:create_app --factory --reload --port 8000
+npm --prefix frontend ci && npm --prefix frontend run dev
+
+# 5. Core Python CLI (inventory, ingest, search, eval)
+python -m policy_assistant inventory
+python -m policy_assistant search "return window" --method rerank --k 5 --as-of 2026-10-09
+python -m policy_assistant eval --method rerank --k 5
 ```
 
-### Running with Docker (Port 7860)
+### Docker (Port 7860)
 
 ```bash
-# Build the multi-stage image (builds SPA + caches HF weights + builds SQLite index)
 docker build -t policy-assistant .
-
-# Run locally on http://localhost:7860
 docker run --rm -p 7860:7860 \
   -e JWT_SECRET="replace-with-a-32-byte-production-secret" \
   -e ASSISTANT_PROVIDER="openai_compatible" \
@@ -89,221 +165,11 @@ docker run --rm -p 7860:7860 \
 
 ---
 
-## Architecture & Technical Roadmap
+## 8. Resume / CV Highlights
 
-```
-                    [ Enterprise Documents ]
-          (Markdown, HTML, PDF | English & French)
-                             │
-                             ▼
-                 [ 1. Multi-Format Parser ]
-             (Extracts text, headings, pages)
-                             │
-                             ▼
-              [ 2. Chunking & Indexing Pipeline ]
-          ├── Fixed-size windows
-          ├── Overlapping windows
-          └── Structure-aware chunking (Heading-based)
-                             │
-                             ▼
-              [ 3. Optional LLM Query Rewriting ]
-         (Mock replay / OpenAI-compatible: Ollama, Gemini, OpenAI)
-                             │
-                             ▼
-              [ 4. Metadata & Access Pre-Filtering ]
-               (as_of effective date & staff vs public)
-                             │
-             ┌───────────────┴───────────────┐
-             ▼                               ▼
-   [ Lexical Index ]                 [ Dense Index ]
-  SQLite FTS5 (BM25)             multilingual-e5-small
-    (Top 20 hits)               (NumPy Cosine, Top 20)
-             │                               │
-             └───────────────┬───────────────┘
-                             ▼
-                     [ 5. Hybrid Search ]
-              (Reciprocal Rank Fusion - RRF, Top 20)
-                             │
-                             ▼
-                 [ 6. Cross-Encoder Rerank ]
-         (mmarco-mMiniLMv2-L12-H384-v1 → Top 5)
-                             │
-                             ▼
-             [ 7. Context Assembly & Generation ] (Next step)
-             (Strict citation & refusal on missing data)
-```
-
----
-
-## What I Have Built & Explored
-
-### 1. Multi-Format Document Parsing (`policy_assistant/parse.py`)
-- Handled heterogeneous enterprise sources: **36 documents** across **Markdown**, **HTML**, and **PDF**.
-- Extracted semantic blocks while retaining physical and logical layout: section hierarchies, character spans, and page numbers for PDF citations.
-
-### 2. Chunking Strategies & Trade-offs (`policy_assistant/chunk.py`)
-Explored and benchmarked three distinct chunking algorithms:
-- **`fixed`**: Fixed-word window. Fast, but arbitrarily cuts through sentences, tables, and section headings.
-- **`overlap`**: Sliding window with word overlap to preserve sentence boundaries across splits.
-- **`structure`**: Section-aware splitting rooted in document headings. Prefixes each chunk with the document title and section hierarchy to preserve localized context (e.g. knowing which product a "Specifications" table belongs to).
-
-### 3. Dual Index Storage (`policy_assistant/store.py`)
-- Engineered a single-file SQLite store (`index.sqlite`) capturing:
-  - Document metadata & access control labels (`public` vs `staff-only`).
-  - Chunks with character offsets, page coordinates, and section paths.
-  - Full-Text Search (FTS5) table for fast lexical BM25 matching.
-  - BLOB storage for 32-bit float vector embeddings.
-  - Index metadata to enforce model version integrity (preventing embedding model mismatch).
-
-### 4. Dense Retrieval & Semantic Embeddings (`policy_assistant/dense.py`, `policy_assistant/embed.py`)
-- Implemented brute-force vector search using **NumPy** matrix multiplication over L2-normalized embeddings (cosine similarity).
-- **Multilingual Support**: Integrated `intfloat/multilingual-e5-small` (384 dimensions) to support cross-lingual queries (e.g., retrieving French policy documents like `Livret-d-accueil.md` from English questions).
-- **Recorded Provider**: Integrated recorded vectors (`embed-small`, 1536 dimensions, based on OpenAI `text-embedding-3-small`) to enable reproducible testing without requiring external API keys.
-
-### 5. Hybrid Search & Fusion (`policy_assistant/hybrid.py`)
-- Implemented **Reciprocal Rank Fusion (RRF)** with standard smoothing constant $k=60$ to combine rank-based hits from lexical (BM25) and dense (vector) retrieval without needing score normalization across differing scales.
-
-### 6. Metadata & Access-Control Filtering (`policy_assistant/filters.py`)
-- Implemented temporal filtering (`as_of` date vs `effective_from` / `effective_to`) to answer policy questions as of a particular date.
-- Enforced document permission gating (`staff` vs `public` audience) to ensure unprivileged queries never receive restricted company policies.
-
-### 7. Cross-Encoder Reranking & Unified Retriever (`policy_assistant/rerank.py`, `policy_assistant/search.py`)
-- Built a unified `Retriever` entry point orchestrating `bm25`, `dense`, `hybrid`, and `rerank` with pre-filtering (`as_of`, `audience`) applied before ranking.
-- Added a second-stage multilingual cross-encoder (`cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`) that jointly reads `(query, chunk)` pairs over the top 20 hybrid candidates to re-score and select the top 5 evidence chunks.
-
-### 8. Optional LLM Query Rewriting & Provider Layer (`policy_assistant/rewrite.py`, `config.py`, `providers.py`)
-- Added optional `--rewrite` query rewriting driven by `policy_assistant/prompts/rewrite.md` to translate/normalize colloquial or French questions into English policy terminology while preserving product codes and dates.
-- Built a clean provider abstraction (`MockProvider` replaying `recordings/rewrites.jsonl` for offline/reproducible runs, and `OpenAICompatibleProvider` supporting local Ollama, Google Gemini, or OpenAI APIs configured via `.env`).
-
-### 9. Quantitative Evaluation & Benchmark Results (`policy_assistant/evaluate.py`)
-Evaluated on Grace's 67-question benchmark (59 answerable questions with relevant passages, `top 5`, `audience=staff`):
-
-| Method | `hit@5` | `MRR@5` | Notes |
-|---|---:|---:|---|
-| `bm25` | 0.831 | 0.655 | Strong on `exact-code` (1.000 / 0.955), weaker on `table` (0.625 / 0.354) |
-| `hybrid` (BM25 + Dense + RRF) | 0.864 | 0.745 | Combines lexical and semantic signals across languages |
-| `rerank` (Hybrid top-20 → Cross-Encoder) | **0.898** | **0.831** | Achieves 1.000 / 1.000 on `exact-code`, `contradiction`, and `staff-only` |
-| `rerank --rewrite` (recorded `chat-small`) | **0.932** | **0.882** | Lifts `table` to 1.000 / 0.938; kept opt-in due to latency and edge cases (e.g., Q60 Quebec French doc) |
-
----
-
-## Repository Structure
-
-```
-├── .env.example                    # Configuration template (mock, Ollama, or OpenAI-compatible API)
-├── corpus/
-│   ├── documents/                  # 36 enterprise policy documents (MD, HTML, PDF)
-│   ├── formats/                    # Parallel document formats for parser benchmarking
-│   └── inventory.csv               # Document registry (versions, dates, access, languages)
-├── questions/
-│   └── questions.jsonl             # Benchmark dataset of 67 real-world test queries
-├── recordings/
-│   ├── embeddings_embed-small.npz  # Pre-recorded embeddings for offline testing
-│   └── rewrites.jsonl              # Pre-recorded query rewrites for reproducible evaluation
-├── policy_assistant/
-│   ├── __init__.py
-│   ├── __main__.py                 # Central CLI dispatcher
-│   ├── config.py                   # .env loader, Settings, prompt loader, provider factory
-│   ├── providers.py                # MockProvider & OpenAICompatibleProvider
-│   ├── prompts/
-│   │   └── rewrite.md              # System/user prompt for query rewriting
-│   ├── parse.py                    # Multi-format document parser
-│   ├── chunk.py                    # Chunking algorithms (fixed, overlap, structure)
-│   ├── documents.py                # Inventory and corpus loader
-│   ├── metadata.py                 # Data models and chunk schemas
-│   ├── store.py                    # SQLite index manager (FTS5 + Vector store)
-│   ├── filters.py                  # Temporal (as_of) and access (staff/public) filters
-│   ├── lexical.py                  # BM25 Keyword Search (SQLite FTS5)
-│   ├── dense.py                    # NumPy Vector Cosine Similarity Search
-│   ├── embed.py                    # Embedding model adapters (Local, Recorded, OpenAI)
-│   ├── hybrid.py                   # Reciprocal Rank Fusion (RRF)
-│   ├── rerank.py                   # Multilingual Cross-Encoder reranker
-│   ├── rewrite.py                  # Optional LLM query rewriting
-│   ├── search.py                   # Unified Retriever funnel
-│   └── evaluate.py                 # Retrieval evaluation engine (Hit@k & MRR@k)
-├── tests/                          # Automated Pytest test suite
-├── requirements.txt                # Python dependencies (Python >= 3.12)
-└── pytest.ini
-```
-
----
-
-## Getting Started
-
-### Prerequisites
-- Python **3.12** or later.
-
-### Installation
-
-```bash
-# 1. Clone the repository
-git clone https://github.com/andyvox105/rag-nextia-ai.git
-cd rag-nextia-ai
-
-# 2. Create and activate a virtual environment
-python3.12 -m venv .venv
-source .venv/bin/activate
-
-# 3. Install dependencies
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-```
-
-### Configuration (Optional — for live LLM query rewriting)
-
-By default, the assistant uses `ASSISTANT_PROVIDER=mock` and requires no API keys. To use a live LLM (Ollama, Google Gemini, OpenAI, etc.), copy `.env.example` to `.env` (never committed to git) and set:
-
-```env
-ASSISTANT_PROVIDER=openai_compatible
-ASSISTANT_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/
-ASSISTANT_MODEL=gemini-3.5-flash-lite
-ASSISTANT_API_KEY=<your_api_key>
-```
-
-### Verification & Testing
-
-Run the automated test suite (forcing `mock` ensures offline, deterministic runs):
-
-```bash
-ASSISTANT_PROVIDER=mock ASSISTANT_MODEL=chat-small python -m pytest
-```
-
----
-
-## CLI Usage
-
-The system exposes a unified CLI via `python -m policy_assistant`:
-
-```bash
-# Inspect the document inventory
-python -m policy_assistant inventory
-
-# Build the index with structural chunking and vector embeddings
-python -m policy_assistant ingest --chunker structure --embedder intfloat/multilingual-e5-small
-
-# Inspect chunking results for a document
-python -m policy_assistant chunks warranty-policy
-
-# Search with cross-encoder reranking (default method), date filter, and audience gating
-python -m policy_assistant search "Combien de temps dure la garantie d'un barbecue?" --method rerank --k 5
-python -m policy_assistant search "return window" --method hybrid --as-of 2026-10-09 --audience public
-
-# Search with optional LLM query rewriting
-python -m policy_assistant search "Puis-je retourner une carte-cadeau?" --method rerank --rewrite
-
-# Evaluate Hit@k and MRR@k on the 67-question benchmark
-python -m policy_assistant eval --method rerank --k 5
-ASSISTANT_PROVIDER=mock ASSISTANT_MODEL=chat-small python -m policy_assistant eval --method rerank --rewrite
-```
-
----
-
-## Next Steps
-
-- [x] Add **Cross-Encoder Reranking** (`cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`).
-- [x] Add optional **LLM Query Rewriting** and `MRR@k` retrieval evaluation.
-- [ ] Build the **Generation & Citation Layer** (Module 4) with verifiable attribution and refusal triggers.
-- [ ] Evaluate end-to-end question answering pipeline against Grace's reference benchmarks.
+- **Architected an end-to-end Enterprise RAG system from scratch** (`Python 3.12`, `FastAPI`, `React/TypeScript`, `SQLite FTS5`) combining lexical BM25, `multilingual-e5-small` dense vectors, Reciprocal Rank Fusion (RRF), and multilingual Cross-Encoder reranking, lifting **MRR@5 from 0.655 to 0.831** and achieving **0.856 Recall@5** across 59 bilingual benchmark queries.
+- **Engineered zero-leak RBAC & temporal (`as_of`) pre-retrieval filtering** paired with deterministic claim-level citation verification (`cite.py`), achieving **100% RBAC isolation (0 leaks)** and **96.7% citation grounding precision** verified by **165+ automated `pytest` tests**.
+- **Hardened public cloud deployment on Hugging Face Spaces** with multi-window per-IP rate limiting (`10/min` & `30/day` Live Ask, `2/day` uploads), strict upload guardrails (`1 MB` / `5-page PDF` / magic-bytes validation), immutable system corpus protection, and 60-minute TTL background cleanup.
 
 ---
 

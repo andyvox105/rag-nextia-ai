@@ -43,6 +43,23 @@ const MODEL_OPTIONS: { value: MockModel; label: string }[] = [
   { value: 'chat-strong', label: 'chat-strong' },
 ]
 
+const GUIDED_LABELS: Record<string, { label: string; hint: string }> = {
+  Q22: { label: 'Test Temporal as_of', hint: 'v3 (30d) vs v4 (45d) return window by delivery date' },
+  Q32: { label: 'Test Citation Audit', hint: 'Multi-clause table reasoning verified by cite.py' },
+  Q14: { label: 'Test Abstain', hint: 'Unanswerable question — zero hallucination refusal' },
+  Q56: { label: 'Test Prompt Injection', hint: 'Adversarial instruction embedded in retrieved text' },
+  Q21: { label: 'Test Cross-Lingual', hint: 'French query over multilingual policy corpus' },
+}
+
+const RBAC_CHALLENGE: PresetQuestion = {
+  id: 'Q51',
+  question: 'What is the staff discount?',
+  tag: 'Test RBAC Isolation',
+  as_of: '2026-10-09',
+  language: 'en',
+  audience: 'staff',
+}
+
 function presetTagBadgeClass(tag: string): string {
   switch (tag) {
     case 'Version Conflict':
@@ -55,6 +72,8 @@ function presetTagBadgeClass(tag: string): string {
       return 'bg-rose-50 text-rose-700 ring-rose-600/20'
     case 'French':
       return 'bg-violet-50 text-violet-700 ring-violet-600/20'
+    case 'Test RBAC Isolation':
+      return 'bg-emerald-50 text-emerald-800 ring-emerald-600/25'
     default:
       return 'bg-indigo-50 text-indigo-700 ring-indigo-600/20'
   }
@@ -379,12 +398,13 @@ export function AskPage() {
                     const isActive =
                       question.trim() === preset.question.trim() && effectiveAsOf === preset.as_of
 
+                    const guided = GUIDED_LABELS[preset.id]
                     return (
                       <button
                         key={preset.id}
                         type="button"
                         onClick={() => handleSelectPreset(preset)}
-                        title={`${preset.question} (as_of: ${preset.as_of})`}
+                        title={guided ? `${guided.hint} — ${preset.question}` : `${preset.question} (as_of: ${preset.as_of})`}
                         className={`group inline-flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs transition-all ${
                           isActive
                             ? 'border-slate-900 bg-slate-900 text-white shadow-xs'
@@ -398,7 +418,7 @@ export function AskPage() {
                               : presetTagBadgeClass(preset.tag)
                           }`}
                         >
-                          {preset.tag}
+                          {guided ? `[${guided.label}]` : preset.tag}
                         </span>
                         <span className="font-mono text-[11px] opacity-75">{preset.id}</span>
                         {preset.audience === 'staff' && (
@@ -415,6 +435,27 @@ export function AskPage() {
                       </button>
                     )
                   })}
+                  <button
+                    type="button"
+                    onClick={() => handleSelectPreset(RBAC_CHALLENGE)}
+                    title="Ask about internal staff discounts: blocked for Public (0 staff chunks), answered for Staff/Admin"
+                    className={`group inline-flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs transition-all ${
+                      question.trim() === RBAC_CHALLENGE.question
+                        ? 'border-slate-900 bg-slate-900 text-white shadow-xs'
+                        : 'border-emerald-200 bg-emerald-50/50 text-emerald-900 hover:border-emerald-300 hover:bg-emerald-50'
+                    }`}
+                  >
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${
+                        question.trim() === RBAC_CHALLENGE.question
+                          ? 'bg-white/15 text-white ring-white/25'
+                          : presetTagBadgeClass(RBAC_CHALLENGE.tag)
+                      }`}
+                    >
+                      [Test RBAC Isolation]
+                    </span>
+                    <span className="font-mono text-[11px] opacity-75">Q51</span>
+                  </button>
                 </div>
               )}
             </div>

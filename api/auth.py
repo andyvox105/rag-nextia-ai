@@ -56,26 +56,42 @@ def issue_token(user: User, secret: str, ttl_s: int = TOKEN_TTL_S) -> str:
     return jwt.encode({"sub": user.email, "role": user.role, "iat": now, "exp": now + ttl_s}, secret, ALGORITHM)
 
 
+class AuthError(Exception):
+    def __init__(self, detail: str, code: str):
+        super().__init__(detail)
+        self.detail = detail
+        self.code = code
+
+
+def verify_token_or_raise(token: str, secret: str) -> User:
+    """Decode and validate a JWT, raising AuthError with a specific code on failure."""
+    try:
+        claims = jwt.decode(token, secret, algorithms=[ALGORITHM], options={"require": ["exp", "sub", "role"]})
+    except jwt.ExpiredSignatureError as e:
+        raise AuthError("Your session has expired", "TOKEN_EXPIRED") from e
+    except jwt.PyJWTError as e:
+        raise AuthError("Invalid authentication token", "INVALID_TOKEN") from e
+    account = DEMO_ACCOUNTS.get(claims["sub"])
+    if account is None or account.user.role != claims["role"]:
+        raise AuthError("Invalid authentication token", "INVALID_TOKEN")
+    return account.user
+
+
 def verify_token(token: str, secret: str) -> User | None:
     """The user a valid token names, or None (tampered, expired, malformed, unknown account, role mismatch)."""
     try:
-        claims = jwt.decode(token, secret, algorithms=[ALGORITHM], options={"require": ["exp", "sub", "role"]})
-    except jwt.PyJWTError:
+        return verify_token_or_raise(token, secret)
+    except AuthError:
         return None
-    account = DEMO_ACCOUNTS.get(claims["sub"])
-    if account is None or account.user.role != claims["role"]:
-        return None
-    return account.user
 
 
 _bearer = HTTPBearer(auto_error=False)
 
 
 def get_current_user(request: Request, creds: HTTPAuthorizationCredentials | None = Depends(_bearer)) -> User:
-    user = verify_token(creds.credentials, request.app.state.jwt_secret) if creds else None
-    if user is None:
-        raise HTTPException(401, "Not authenticated", headers={"WWW-Authenticate": "Bearer"})
-    return user
+    if not creds or not creds.credentials:
+        raise AuthError("Not authenticated", "MISSING_TOKEN")
+    return verify_token_or_raise(creds.credentials, request.app.state.jwt_secret)
 
 
 def require_role(*roles: str):

@@ -150,11 +150,11 @@ def test_live_rate_limit_returns_429_with_retry_metadata_and_respects_xff(shared
         assert r_mock.json()["meta"]["mode"] == "mock"
 
 
-def test_rate_limit_defaults_to_15_and_reads_env(shared_index, tmp_path, monkeypatch):
+def test_rate_limit_defaults_to_multi_window_and_reads_hourly_env(shared_index, tmp_path, monkeypatch):
     monkeypatch.delenv("LIVE_RATE_LIMIT_PER_HOUR", raising=False)
     app_default = create_app(index_path=shared_index / "index.sqlite", corpus_dir=CORPUS / "documents",
                              uploads_dir=tmp_path / "uploads1", jwt_secret=SECRET, load_retriever=False)
-    assert app_default.state.rate_limit_per_hour == 15
+    assert app_default.state.rate_limiter.rules == ((10, 60), (30, 86400))
 
     monkeypatch.setenv("LIVE_RATE_LIMIT_PER_HOUR", "1")
     fake = FakeLiveProvider()
@@ -256,6 +256,57 @@ def test_secrets_never_leak_in_responses_or_logs(shared_index, tmp_path, monkeyp
 
     assert api_key not in caplog.text
     assert jwt_secret not in caplog.text
+
+
+# --- Slice 5: multi-window Live ask limits (10/min & 30/day) and upload limit (2/day)
+
+def test_default_live_rate_limit_is_10_per_minute_and_30_per_day(shared_index, tmp_path):
+    fake = FakeLiveProvider()
+    with make_client(shared_index, tmp_path, provider_factory=lambda s: fake) as client:
+        assert client.app.state.rate_limiter.rules == ((10, 60), (30, 86400))
+        hdr = auth_headers(client, "staff", **{"X-Forwarded-For": "203.0.113.55"})
+        for _ in range(10):
+            r = client.post("/api/ask", json={"question": Q22, "mode": "live", "as_of": "2026-10-20"}, headers=hdr)
+            assert r.status_code == 200
+        blocked = client.post("/api/ask", json={"question": Q22, "mode": "live", "as_of": "2026-10-20"}, headers=hdr)
+        assert blocked.status_code == 429
+        assert blocked.json()["error"] == "rate_limit_exceeded"
+        assert blocked.json()["fallback_mode"] == "mock"
+        assert int(blocked.headers["retry-after"]) >= 1
+
+        # A different IP is unaffected
+        hdr_other = auth_headers(client, "staff", **{"X-Forwarded-For": "198.51.100.88"})
+        r_other = client.post("/api/ask", json={"question": Q22, "mode": "live", "as_of": "2026-10-20"}, headers=hdr_other)
+        assert r_other.status_code == 200
+
+
+def test_upload_rate_limit_blocks_after_2_files_per_day_per_ip(shared_index, tmp_path):
+    fake = FakeLiveProvider()
+    with make_client(shared_index, tmp_path, provider_factory=lambda s: fake) as client:
+        hdr_ip1 = auth_headers(client, "admin", **{"X-Forwarded-For": "203.0.113.70"})
+        hdr_ip2 = auth_headers(client, "admin", **{"X-Forwarded-For": "198.51.100.71"})
+        md = b"# Demo Policy\n\n## Details\n\nContent for rate limit test.\n"
+
+        def form(slug):
+            return {
+                "title": f"Policy {slug}", "doc_id": f"rl-doc-{slug}", "doc_type": "policy",
+                "access": "public", "language": "en", "effective_from": "2026-01-01",
+                "effective_to": "", "version": "1", "owner": "Ops",
+            }
+
+        assert client.post("/api/documents/upload", data=form("1"),
+                           files={"file": ("p1.md", md, "text/markdown")}, headers=hdr_ip1).status_code == 201
+        assert client.post("/api/documents/upload", data=form("2"),
+                           files={"file": ("p2.md", md, "text/markdown")}, headers=hdr_ip1).status_code == 201
+        r3 = client.post("/api/documents/upload", data=form("3"),
+                         files={"file": ("p3.md", md, "text/markdown")}, headers=hdr_ip1)
+        assert r3.status_code == 429
+        assert int(r3.headers["retry-after"]) >= 1
+
+        # Different IP still allowed
+        assert client.post("/api/documents/upload", data=form("4"),
+                           files={"file": ("p4.md", md, "text/markdown")}, headers=hdr_ip2).status_code == 201
+
 
 
 

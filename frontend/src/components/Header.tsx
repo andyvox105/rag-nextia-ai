@@ -5,33 +5,45 @@ export type AppTab = 'ask' | 'documents'
 interface HeaderProps {
   user: User
   activeTab: AppTab
+  isSwitchingRole: boolean
   onNavigate: (tab: AppTab) => void
+  onSwitchRole: (role: Role) => void
+  onOpenArchitecture?: () => void
   onLogout: () => void
 }
 
-const ROLE_STYLES: Record<Role, { badge: string; label: string }> = {
+const ROLES: Role[] = ['public', 'staff', 'admin']
+
+const ROLE_STYLES: Record<Role, { active: string; label: string }> = {
   public: {
-    badge: 'bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/20',
+    active: 'bg-emerald-600 text-white shadow-xs',
     label: 'Public',
   },
   staff: {
-    badge: 'bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-600/20',
+    active: 'bg-indigo-600 text-white shadow-xs',
     label: 'Staff',
   },
   admin: {
-    badge: 'bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-600/25',
+    active: 'bg-amber-600 text-white shadow-xs',
     label: 'Admin',
   },
 }
 
-export function Header({ user, activeTab, onNavigate, onLogout }: HeaderProps) {
+export function Header({
+  user,
+  activeTab,
+  isSwitchingRole,
+  onNavigate,
+  onSwitchRole,
+  onOpenArchitecture,
+  onLogout,
+}: HeaderProps) {
   const canViewDocuments = user.role === 'staff' || user.role === 'admin'
-  const roleStyle = ROLE_STYLES[user.role]
 
   return (
     <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
-      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center gap-6">
+      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
+        <div className="flex items-center gap-5">
           <button
             type="button"
             onClick={() => onNavigate('ask')}
@@ -42,7 +54,7 @@ export function Header({ user, activeTab, onNavigate, onLogout }: HeaderProps) {
             </span>
             <div className="leading-tight">
               <span className="block text-sm font-semibold text-slate-900">Policy Assistant</span>
-              <span className="hidden text-xs text-slate-500 sm:block">Grounded RAG &amp; Citation Audit</span>
+              <span className="hidden text-xs text-slate-500 md:block">Grounded RAG &amp; Citation Audit</span>
             </div>
           </button>
 
@@ -73,17 +85,43 @@ export function Header({ user, activeTab, onNavigate, onLogout }: HeaderProps) {
                 Documents
               </button>
             )}
+            {onOpenArchitecture && (
+              <button
+                type="button"
+                onClick={onOpenArchitecture}
+                className="rounded-md px-3 py-1.5 text-sm font-medium text-indigo-700 transition-colors hover:bg-indigo-50"
+              >
+                Architecture &amp; Eval
+              </button>
+            )}
           </nav>
         </div>
 
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2">
-            <span
-              className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold uppercase tracking-wide ${roleStyle.badge}`}
-            >
-              {roleStyle.label}
-            </span>
-            <span className="hidden text-sm font-medium text-slate-700 sm:inline">{user.display_name}</span>
+        <div className="flex items-center gap-2.5">
+          <div
+            role="group"
+            aria-label="Switch demo role"
+            className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-100 p-0.5"
+          >
+            {ROLES.map((role) => {
+              const active = user.role === role
+              return (
+                <button
+                  key={role}
+                  type="button"
+                  disabled={isSwitchingRole || active}
+                  onClick={() => onSwitchRole(role)}
+                  title={`Switch to ${ROLE_STYLES[role].label} persona`}
+                  className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                    active
+                      ? ROLE_STYLES[role].active
+                      : 'text-slate-600 hover:bg-white hover:text-slate-900 disabled:opacity-50'
+                  }`}
+                >
+                  {ROLE_STYLES[role].label}
+                </button>
+              )
+            })}
           </div>
 
           <button

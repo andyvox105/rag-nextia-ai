@@ -1,6 +1,7 @@
 import type {
   AskRequest,
   AskResponse,
+  BenchmarksResponse,
   ChunkRecord,
   DeleteDocumentResponse,
   DocumentRecord,
@@ -28,7 +29,7 @@ export class ApiError extends Error {
   }
 }
 
-type UnauthorizedHandler = () => void
+type UnauthorizedHandler = (code?: string) => void
 
 let onUnauthorized: UnauthorizedHandler | null = null
 
@@ -94,10 +95,12 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
   const { skipAuth = false, headers: rawHeaders, ...rest } = options
   const headers = new Headers(rawHeaders)
 
+  let sentToken = false
   if (!skipAuth) {
     const token = getToken()
     if (token && !headers.has('Authorization')) {
       headers.set('Authorization', `Bearer ${token}`)
+      sentToken = true
     }
   }
 
@@ -114,7 +117,13 @@ export async function apiFetch<T>(path: string, options: ApiFetchOptions = {}): 
 
     if (response.status === 401 && !skipAuth) {
       clearToken()
-      onUnauthorized?.()
+      if (sentToken) {
+        const code =
+          payload && typeof payload === 'object' && 'code' in payload && typeof (payload as { code?: unknown }).code === 'string'
+            ? (payload as { code: string }).code
+            : undefined
+        onUnauthorized?.(code)
+      }
     }
 
     throw new ApiError(response.status, detail, {
@@ -176,4 +185,8 @@ export async function deleteDocument(docId: string): Promise<DeleteDocumentRespo
   return apiFetch<DeleteDocumentResponse>(`/api/documents/${encodeURIComponent(docId)}`, {
     method: 'DELETE',
   })
+}
+
+export async function fetchBenchmarks(): Promise<BenchmarksResponse> {
+  return apiFetch<BenchmarksResponse>('/api/meta/benchmarks')
 }

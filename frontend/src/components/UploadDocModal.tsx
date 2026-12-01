@@ -9,7 +9,7 @@ interface UploadDocModalProps {
 }
 
 const ALLOWED_EXTENSIONS = ['.md', '.html', '.pdf']
-const MAX_BYTES = 10 * 1024 * 1024
+const MAX_BYTES = 1 * 1024 * 1024
 
 function todayIsoDate(): string {
   const now = new Date()
@@ -92,7 +92,7 @@ export function UploadDocModal({ open, onClose, onUploaded }: UploadDocModalProp
     }
     if (selected.size > MAX_BYTES) {
       setFile(null)
-      setError('Selected file exceeds the 10 MB size limit.')
+      setError('Demo limit: Selected file exceeds the 1 MB size limit.')
       return
     }
     setFile(selected)

@@ -107,6 +107,7 @@ export interface DocumentRecord {
   doc_type: string
   chunk_count: number
   is_builtin: boolean
+  is_system_doc?: boolean
 }
 
 export interface ChunkRecord {
@@ -128,4 +129,49 @@ export interface UploadDocumentResponse {
 export interface DeleteDocumentResponse {
   deleted: string
   chunks_removed: number
+}
+
+export interface PipelineStage {
+  id: string
+  title: string
+  detail: string
+}
+
+export interface RetrievalBenchmarkRow {
+  method: string
+  k: number
+  questions: number
+  hit_at_5: number
+  recall_at_5: number
+  precision_at_5: number
+  mrr_at_5: number
+  p95_latency_ms: number
+}
+
+export interface BenchmarksResponse {
+  pipeline_stages: PipelineStage[]
+  benchmarks: {
+    eval_set: { total_questions: number; scored_questions: number; k: number }
+    retrieval: RetrievalBenchmarkRow[]
+    rbac: { pass_rate_pct: number; staff_queries_tested: number; leaks: number }
+    citation: {
+      grounding_precision_pct: number
+      verified_claims: number
+      total_claims: number
+      answers_audited: number
+    }
+  }
+  corpus_stats: {
+    builtin_documents: number
+    uploaded_documents: number
+    total_chunks: number
+  }
+  guardrails: {
+    max_upload_mb: number
+    max_pdf_pages: number
+    upload_ttl_minutes: number
+    max_question_chars: number
+    live_rate_limits: { limit: number; window_s: number }[]
+    upload_rate_limit_per_day: number
+  }
 }

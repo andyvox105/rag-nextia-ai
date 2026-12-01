@@ -15,7 +15,7 @@ def client(tmp_path_factory):
     uploads = tmp / "uploads"
     uploads.mkdir()
     app = create_app(index_path=tmp / "index.sqlite", corpus_dir=CORPUS / "documents",
-                     uploads_dir=uploads, jwt_secret=SECRET)
+                     uploads_dir=uploads, jwt_secret=SECRET, upload_rate_limit_per_day=100)
     with TestClient(app) as c:
         yield c
 
@@ -59,6 +59,7 @@ def test_non_admin_is_403_on_upload_and_delete(client, role):
 def test_admin_cannot_delete_builtin_document(client):
     r = client.delete("/api/documents/account-and-security", headers=headers(client, "admin"))
     assert r.status_code == 403
+    assert "Built-in demo policies are protected" in r.json()["detail"]
 
 
 def test_admin_delete_missing_document_is_404(client):
@@ -324,6 +325,105 @@ def test_startup_reindexes_existing_uploads_missing_from_index(tmp_path):
         h = headers(c2, "admin")
         docs = [d for d in c2.get("/api/documents", headers=h).json() if d["doc_id"] == "preexisting-upload"]
         assert len(docs) == 1
+
+
+# --- Slice 6: demo guardrails (1 MB -> 413, PDF > 5 pages -> 400, MIME/magic check, is_system_doc, 60m TTL cleanup)
+
+def _make_pdf_bytes(num_pages: int) -> bytes:
+    import io
+    from pypdf import PdfWriter
+
+    writer = PdfWriter()
+    for _ in range(num_pages):
+        writer.add_blank_page(width=200, height=200)
+    buf = io.BytesIO()
+    writer.write(buf)
+    return buf.getvalue()
+
+
+def test_list_documents_exposes_is_system_doc_flag(client):
+    h = headers(client, "admin")
+    docs = {d["doc_id"]: d for d in client.get("/api/documents", headers=h).json()}
+    assert docs["account-and-security"]["is_system_doc"] is True
+
+
+def test_upload_exceeding_1mb_returns_413(client):
+    h = headers(client, "admin")
+    oversized = b"# Huge\n\n## Section\n\n" + (b"a" * (1 * 1024 * 1024 + 10))
+    r = client.post(
+        "/api/documents/upload",
+        data=valid_form(title="Oversized Policy", doc_id="oversized-policy"),
+        files={"file": ("huge.md", oversized, "text/markdown")},
+        headers=h,
+    )
+    assert r.status_code == 413
+    assert "1 MB" in r.json()["detail"]
+
+
+def test_pdf_exceeding_5_pages_returns_400(client):
+    h = headers(client, "admin")
+    six_page_pdf = _make_pdf_bytes(6)
+    r = client.post(
+        "/api/documents/upload",
+        data=valid_form(title="Six Page PDF", doc_id="six-page-pdf"),
+        files={"file": ("six.pdf", six_page_pdf, "application/pdf")},
+        headers=h,
+    )
+    assert r.status_code == 400
+    assert "5" in r.json()["detail"]
+
+
+def test_disguised_binary_in_markdown_or_pdf_rejected(client):
+    h = headers(client, "admin")
+    fake_md = client.post(
+        "/api/documents/upload",
+        data=valid_form(title="Fake MD", doc_id="fake-md"),
+        files={"file": ("fake.md", b"%PDF-1.4\nnot markdown", "application/pdf")},
+        headers=h,
+    )
+    assert fake_md.status_code in (400, 422)
+
+    fake_pdf = client.post(
+        "/api/documents/upload",
+        data=valid_form(title="Fake PDF", doc_id="fake-pdf"),
+        files={"file": ("fake.pdf", b"# Just markdown disguised as pdf", "text/markdown")},
+        headers=h,
+    )
+    assert fake_pdf.status_code in (400, 422)
+
+
+def test_cleanup_expired_uploads_removes_old_but_keeps_fresh_and_builtin(tmp_path):
+    import os
+    import time
+    from api.documents_service import cleanup_expired_uploads
+
+    uploads = tmp_path / "uploads"
+    uploads.mkdir()
+    app = create_app(index_path=tmp_path / "index.sqlite", corpus_dir=CORPUS / "documents",
+                     uploads_dir=uploads, jwt_secret=SECRET)
+    with TestClient(app) as c:
+        h = headers(c, "admin")
+        md = b"# Temp Demo Doc\n\n## Section\n\nTemporary uploaded content.\n"
+        r1 = c.post("/api/documents/upload", data=valid_form(title="Old Demo Doc", doc_id="old-demo-doc"),
+                    files={"file": ("old.md", md, "text/markdown")}, headers=h)
+        assert r1.status_code == 201
+        r2 = c.post("/api/documents/upload", data=valid_form(title="Fresh Demo Doc", doc_id="fresh-demo-doc"),
+                    files={"file": ("fresh.md", md, "text/markdown")}, headers=h)
+        assert r2.status_code == 201
+
+        now = time.time()
+        old_file = uploads / "old-demo-doc.v1.md"
+        os.utime(old_file, (now - 3700, now - 3700))  # 61+ minutes old
+
+        removed = cleanup_expired_uploads(c.app.state.store, uploads, max_age_s=3600, now=now)
+        assert removed == ["old-demo-doc"]
+        assert not old_file.exists()
+
+        remaining = {d["doc_id"] for d in c.get("/api/documents", headers=h).json()}
+        assert "old-demo-doc" not in remaining
+        assert "fresh-demo-doc" in remaining
+        assert "account-and-security" in remaining
+
 
 
 

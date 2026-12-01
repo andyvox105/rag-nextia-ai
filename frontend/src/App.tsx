@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { ArchitectureModal } from './components/ArchitectureModal'
 import { Header, type AppTab } from './components/Header'
 import { AuthProvider, useAuth } from './context/AuthContext'
 import { AskPage } from './pages/AskPage'
@@ -17,8 +18,9 @@ function pathForTab(tab: AppTab): string {
 }
 
 function AppShell() {
-  const { user, isRestoring, logout } = useAuth()
+  const { user, isRestoring, isSwitchingRole, switchDemoRole, logout } = useAuth()
   const [activeTab, setActiveTab] = useState<AppTab>(() => tabFromPathname(window.location.pathname))
+  const [archOpen, setArchOpen] = useState(false)
 
   const navigate = useCallback((tab: AppTab, replace = false) => {
     setActiveTab(tab)
@@ -83,8 +85,17 @@ function AppShell() {
 
   return (
     <div className="min-h-screen bg-slate-50">
-      <Header user={user} activeTab={showDocuments ? 'documents' : 'ask'} onNavigate={navigate} onLogout={handleLogout} />
+      <Header
+        user={user}
+        activeTab={showDocuments ? 'documents' : 'ask'}
+        isSwitchingRole={isSwitchingRole}
+        onNavigate={navigate}
+        onSwitchRole={(role) => void switchDemoRole(role)}
+        onOpenArchitecture={() => setArchOpen(true)}
+        onLogout={handleLogout}
+      />
       {showDocuments ? <DocumentsPage /> : <AskPage />}
+      <ArchitectureModal open={archOpen} onClose={() => setArchOpen(false)} />
     </div>
   )
 }

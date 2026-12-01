@@ -1,0 +1,60 @@
+{
+  "eval_set": {
+    "total_questions": 67,
+    "scored_questions": 59,
+    "k": 5
+  },
+  "retrieval": [
+    {
+      "method": "bm25",
+      "k": 5,
+      "questions": 59,
+      "hit_at_5": 0.831,
+      "recall_at_5": 0.771,
+      "precision_at_5": 0.207,
+      "mrr_at_5": 0.655,
+      "p95_latency_ms": 0.5
+    },
+    {
+      "method": "dense",
+      "k": 5,
+      "questions": 59,
+      "hit_at_5": 0.915,
+      "recall_at_5": 0.862,
+      "precision_at_5": 0.234,
+      "mrr_at_5": 0.769,
+      "p95_latency_ms": 10.8
+    },
+    {
+      "method": "hybrid",
+      "k": 5,
+      "questions": 59,
+      "hit_at_5": 0.864,
+      "recall_at_5": 0.811,
+      "precision_at_5": 0.22,
+      "mrr_at_5": 0.745,
+      "p95_latency_ms": 11.7
+    },
+    {
+      "method": "rerank",
+      "k": 5,
+      "questions": 59,
+      "hit_at_5": 0.898,
+      "recall_at_5": 0.856,
+      "precision_at_5": 0.231,
+      "mrr_at_5": 0.831,
+      "p95_latency_ms": 3599.0
+    }
+  ],
+  "rbac": {
+    "pass_rate_pct": 100.0,
+    "staff_queries_tested": 8,
+    "leaks": 0
+  },
+  "citation": {
+    "grounding_precision_pct": 96.7,
+    "verified_claims": 89,
+    "total_claims": 92,
+    "answers_audited": 67
+  }
+}

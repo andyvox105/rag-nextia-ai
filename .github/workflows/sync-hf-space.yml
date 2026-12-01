@@ -51,6 +51,8 @@ jobs:
 
           cp app.py "$STAGE/"
           cp -r policy_assistant api corpus questions recordings "$STAGE/"
+          mkdir -p "$STAGE/docs"
+          if [ -f docs/benchmarks.json ]; then cp docs/benchmarks.json "$STAGE/docs/"; fi
           rm -f "$STAGE/recordings/embeddings_embed-small.npz"
           find "$STAGE" -name ".DS_Store" -delete
           mkdir -p "$STAGE/frontend"

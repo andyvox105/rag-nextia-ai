@@ -1,11 +1,13 @@
 """Documents API: list, read chunks, and admin upload/delete with index sync."""
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import JSONResponse
 
 from policy_assistant.search import Retriever
 
 from . import documents_service as svc
 from .auth import User, get_current_user, require_role
+from .ratelimit import client_ip
 
 router = APIRouter(tags=["documents"])
 
@@ -40,7 +42,22 @@ async def upload(
     doc_id: str = Form(""),
     user: User = Depends(require_role("admin")),
 ):
-    raw = await file.read()
+    raw = await file.read(svc.MAX_UPLOAD_BYTES + 1)
+    if len(raw) > svc.MAX_UPLOAD_BYTES:
+        raise HTTPException(413, "Demo limit: File size must not exceed 1 MB.")
+    decision = request.app.state.upload_rate_limiter.check(client_ip(request))
+    if not decision.allowed:
+        return JSONResponse(
+            status_code=429,
+            headers={"Retry-After": str(decision.retry_after_s)},
+            content={
+                "error": "upload_rate_limit_exceeded",
+                "detail": f"Demo upload rate limit exceeded (max {decision.limit} files/day per IP). Please try again later.",
+                "retry_after_s": decision.retry_after_s,
+                "limit": decision.limit,
+                "window_s": decision.window_s,
+            },
+        )
     meta = {
         "title": title, "doc_type": doc_type, "access": access, "language": language,
         "effective_from": effective_from, "effective_to": effective_to, "version": version,
@@ -50,8 +67,12 @@ async def upload(
         try:
             result = svc.upload_document(
                 request.app.state.store, request.app.state.embedder, request.app.state.uploads_dir,
-                file.filename or "", raw, meta,
+                file.filename or "", raw, meta, content_type=file.content_type or "",
             )
+        except svc.DocumentTooLarge as e:
+            raise HTTPException(413, str(e))
+        except svc.DocumentBadRequest as e:
+            raise HTTPException(400, str(e))
         except svc.DocumentInvalid as e:
             raise HTTPException(422, str(e))
         except svc.DocumentConflict as e:

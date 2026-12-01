@@ -10,6 +10,7 @@ import html
 import io
 from pathlib import Path
 import re
+import time
 
 from policy_assistant.documents import slug
 
@@ -17,8 +18,11 @@ from .auth import User, audience_for
 
 ALLOWED_SUFFIXES = (".md", ".html", ".pdf")
 ALLOWED_ACCESS = ("public", "staff")
-MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+MAX_UPLOAD_BYTES = 1 * 1024 * 1024  # 1 MB demo limit
+MAX_PDF_PAGES = 5
+UPLOAD_TTL_S = 3600  # 60 minutes
 META_KEYS = ("doc_id", "title", "version", "effective_from", "effective_to", "owner", "access", "language", "doc_type")
+BINARY_MAGIC_PREFIXES = (b"%PDF-", b"\x89PNG\r\n\x1a\n", b"PK\x03\x04", b"\xff\xd8\xff", b"GIF87a", b"GIF89a")
 
 
 class DocumentNotFound(Exception):
@@ -30,6 +34,14 @@ class DocumentForbidden(Exception):
 
 
 class DocumentInvalid(Exception):
+    pass
+
+
+class DocumentBadRequest(Exception):
+    pass
+
+
+class DocumentTooLarge(Exception):
     pass
 
 
@@ -52,12 +64,19 @@ def _visible(access: str, user: User) -> bool:
 
 def list_documents(store, uploads_dir: Path, user: User) -> list[dict]:
     counts = dict(store.conn.execute("SELECT doc_id || '@' || version, COUNT(*) FROM chunks GROUP BY 1"))
-    return [{"doc_id": d["doc_id"], "version": d["version"], "title": d["title"], "source": d["file"],
-             "format": d["format"], "effective_from": d["effective_from"], "effective_to": d["effective_to"] or "",
-             "owner": d["owner"], "access": d["access"], "language": d["language"], "doc_type": d["doc_type"],
-             "chunk_count": counts.get(f"{d['doc_id']}@{d['version']}", 0),
-             "is_builtin": is_builtin(d["file"], uploads_dir)}
-            for d in store.documents() if _visible(d["access"], user)]
+    out = []
+    for d in store.documents():
+        if not _visible(d["access"], user):
+            continue
+        builtin = is_builtin(d["file"], uploads_dir)
+        out.append({
+            "doc_id": d["doc_id"], "version": d["version"], "title": d["title"], "source": d["file"],
+            "format": d["format"], "effective_from": d["effective_from"], "effective_to": d["effective_to"] or "",
+            "owner": d["owner"], "access": d["access"], "language": d["language"], "doc_type": d["doc_type"],
+            "chunk_count": counts.get(f"{d['doc_id']}@{d['version']}", 0),
+            "is_builtin": builtin, "is_system_doc": builtin,
+        })
+    return out
 
 
 def document_chunks(store, doc_id: str, user: User) -> list[dict]:
@@ -78,7 +97,9 @@ def delete_document(store, uploads_dir: Path, doc_id: str) -> dict:
     if not docs:
         raise DocumentNotFound(doc_id)
     if any(is_builtin(d["file"], uploads_dir) for d in docs):
-        raise DocumentForbidden(f"Built-in document {doc_id!r} cannot be deleted")
+        raise DocumentForbidden(
+            "Built-in demo policies are protected; you can delete documents uploaded during your demo session"
+        )
     chunk_ids = [r[0] for r in store.conn.execute("SELECT chunk_id FROM chunks WHERE doc_id = ?", (doc_id,))]
     with store.conn:
         if chunk_ids:
@@ -223,6 +244,8 @@ def _prepare_pdf(raw: bytes, meta: dict[str, str]) -> bytes:
         reader = PdfReader(io.BytesIO(raw))
         if not reader.pages:
             raise DocumentInvalid("PDF file has no pages")
+        if len(reader.pages) > MAX_PDF_PAGES:
+            raise DocumentBadRequest(f"Demo limit: PDF must not exceed {MAX_PDF_PAGES} pages (got {len(reader.pages)}).")
         writer = PdfWriter()
         writer.append(reader)
         keywords = "; ".join(f"{k}={meta[k].replace(';', ',')}" for k in META_KEYS)
@@ -230,10 +253,25 @@ def _prepare_pdf(raw: bytes, meta: dict[str, str]) -> bytes:
         buf = io.BytesIO()
         writer.write(buf)
         return buf.getvalue()
-    except DocumentInvalid:
+    except (DocumentInvalid, DocumentBadRequest):
         raise
     except Exception as e:
         raise DocumentInvalid(f"Invalid or unreadable PDF file: {e}") from e
+
+
+def _validate_content_signature(suffix: str, raw: bytes, content_type: str = "") -> None:
+    """Validate actual file content/magic bytes (not just filename extension)."""
+    mime = (content_type or "").split(";", 1)[0].strip().lower()
+    if suffix == ".pdf":
+        if not raw.lstrip().startswith(b"%PDF-"):
+            raise DocumentBadRequest("File content is not a valid PDF document")
+        if mime and mime not in ("application/pdf", "application/octet-stream"):
+            raise DocumentBadRequest(f"Unexpected MIME type {mime!r} for PDF file")
+    elif suffix in (".md", ".html"):
+        if b"\x00" in raw or any(raw.startswith(sig) for sig in BINARY_MAGIC_PREFIXES):
+            raise DocumentBadRequest(f"Binary file content is not allowed for {suffix} uploads")
+        if mime and mime not in ("text/markdown", "text/plain", "text/html", "application/octet-stream"):
+            raise DocumentBadRequest(f"Unexpected MIME type {mime!r} for {suffix} file")
 
 
 def _prepare_upload_bytes(suffix: str, raw: bytes, meta: dict[str, str]) -> bytes:
@@ -249,16 +287,18 @@ def _prepare_upload_bytes(suffix: str, raw: bytes, meta: dict[str, str]) -> byte
 def _document_record(store, uploads_dir: Path, doc_id: str, version: str, chunk_count: int) -> dict:
     for d in store.documents():
         if d["doc_id"] == doc_id and d["version"] == version:
+            builtin = is_builtin(d["file"], uploads_dir)
             return {
                 "doc_id": d["doc_id"], "version": d["version"], "title": d["title"], "source": d["file"],
                 "format": d["format"], "effective_from": d["effective_from"], "effective_to": d["effective_to"] or "",
                 "owner": d["owner"], "access": d["access"], "language": d["language"], "doc_type": d["doc_type"],
-                "chunk_count": chunk_count, "is_builtin": is_builtin(d["file"], uploads_dir),
+                "chunk_count": chunk_count, "is_builtin": builtin, "is_system_doc": builtin,
             }
     raise RuntimeError(f"Indexed document {doc_id}@{version} not found after insert")
 
 
-def upload_document(store, embedder, uploads_dir: Path, filename: str, raw: bytes, meta: dict[str, str]) -> dict:
+def upload_document(store, embedder, uploads_dir: Path, filename: str, raw: bytes, meta: dict[str, str],
+                    content_type: str = "") -> dict:
     """Validate, normalize metadata into the uploaded file, save to uploads_dir, and index into store."""
     suffix = Path(filename or "").suffix.lower()
     if suffix not in ALLOWED_SUFFIXES:
@@ -266,7 +306,8 @@ def upload_document(store, embedder, uploads_dir: Path, filename: str, raw: byte
     if not raw:
         raise DocumentInvalid("Uploaded file is empty")
     if len(raw) > MAX_UPLOAD_BYTES:
-        raise DocumentInvalid("Uploaded file exceeds the 10 MB limit")
+        raise DocumentTooLarge("Demo limit: File size must not exceed 1 MB.")
+    _validate_content_signature(suffix, raw, content_type)
 
     norm = normalize_metadata(**meta)
     existing = store.documents()
@@ -289,12 +330,40 @@ def upload_document(store, embedder, uploads_dir: Path, filename: str, raw: byte
         if target.exists():
             target.unlink()
         store._matrix = None
-        if isinstance(e, (DocumentInvalid, DocumentConflict)):
+        if isinstance(e, (DocumentInvalid, DocumentBadRequest, DocumentTooLarge, DocumentConflict)):
             raise
         raise DocumentInvalid(f"Failed to parse or index file: {e}") from e
 
     doc = _document_record(store, uploads_dir, norm["doc_id"], norm["version"], chunk_count)
     return {"document": doc, "chunk_count": chunk_count}
+
+
+def cleanup_expired_uploads(store, uploads_dir: Path, max_age_s: float = UPLOAD_TTL_S,
+                            now: float | None = None) -> list[str]:
+    """Remove demo-uploaded documents older than max_age_s from both uploads_dir and store."""
+    if not uploads_dir.exists():
+        return []
+    now_ts = time.time() if now is None else now
+    prefix = uploads_source_prefix(uploads_dir)
+    expired_doc_ids: list[str] = []
+    seen: set[str] = set()
+    for d in store.documents():
+        if is_builtin(d["file"], uploads_dir) or d["doc_id"] in seen:
+            continue
+        if not d["file"].startswith(prefix):
+            continue
+        p = uploads_dir / d["file"][len(prefix):]
+        if not p.exists() or (now_ts - p.stat().st_mtime) >= max_age_s:
+            expired_doc_ids.append(d["doc_id"])
+            seen.add(d["doc_id"])
+    removed: list[str] = []
+    for doc_id in expired_doc_ids:
+        try:
+            delete_document(store, uploads_dir, doc_id)
+            removed.append(doc_id)
+        except (DocumentNotFound, DocumentForbidden):
+            continue
+    return removed
 
 
 def sync_uploads(store, uploads_dir: Path, embedder) -> int:

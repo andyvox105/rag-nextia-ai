@@ -58,21 +58,26 @@ def test_me_returns_the_user_and_permissions(client):
 
 
 def test_me_without_token_is_401(client):
-    assert client.get("/api/auth/me").status_code == 401
+    r = client.get("/api/auth/me")
+    assert r.status_code == 401
+    assert r.json().get("code") == "MISSING_TOKEN"
 
 
 def test_me_with_tampered_token_is_401(client):
     token = login(client, "admin").json()["access_token"]
     head, payload, sig = token.split(".")
     forged = jwt.encode({"sub": "admin@demo.local", "role": "admin", "exp": time.time() + 600}, "other-secret-at-least-32-bytes-long-0123456789", "HS256")
-    assert client.get("/api/auth/me", headers=bearer(forged)).status_code == 401
-    assert client.get("/api/auth/me", headers=bearer(f"{head}.{payload}.{sig[:-2]}xx")).status_code == 401
-    assert client.get("/api/auth/me", headers=bearer("garbage")).status_code == 401
+    for bad in (forged, f"{head}.{payload}.{sig[:-2]}xx", "garbage"):
+        r = client.get("/api/auth/me", headers=bearer(bad))
+        assert r.status_code == 401
+        assert r.json().get("code") == "INVALID_TOKEN"
 
 
 def test_me_with_expired_token_is_401(client):
     expired = jwt.encode({"sub": "admin@demo.local", "role": "admin", "exp": time.time() - 10}, SECRET, "HS256")
-    assert client.get("/api/auth/me", headers=bearer(expired)).status_code == 401
+    r = client.get("/api/auth/me", headers=bearer(expired))
+    assert r.status_code == 401
+    assert r.json().get("code") == "TOKEN_EXPIRED"
 
 
 def test_require_role_guard_allows_and_forbids(tmp_path):

@@ -134,12 +134,13 @@ def ask_endpoint(body: AskRequest, request: Request, user: User = Depends(get_cu
     if body.mode == "live":
         decision = request.app.state.rate_limiter.check(client_ip(request))
         if not decision.allowed:
+            unit = "minute" if decision.window_s == 60 else ("day" if decision.window_s == 86400 else "hour")
             return JSONResponse(
                 status_code=429,
                 headers={"Retry-After": str(decision.retry_after_s)},
                 content={
                     "error": "rate_limit_exceeded",
-                    "detail": (f"Live mode rate limit exceeded ({decision.limit} requests/hour). "
+                    "detail": (f"Live mode rate limit exceeded ({decision.limit} requests/{unit}). "
                                "Retry later or switch to Mock mode."),
                     "retry_after_s": decision.retry_after_s,
                     "limit": decision.limit,
