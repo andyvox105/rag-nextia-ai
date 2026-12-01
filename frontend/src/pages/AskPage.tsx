@@ -3,6 +3,7 @@ import { ApiError, askQuestion, fetchPresets } from '../api/client'
 import { ClaimList } from '../components/ClaimList'
 import { EvidencePanel, type ChunkSelection } from '../components/EvidencePanel'
 import { useAuth } from '../context/AuthContext'
+import { useLocale } from '../context/LocaleContext'
 import type {
   AskMode,
   AskResponse,
@@ -155,6 +156,7 @@ function classifyResponseProblem(response: AskResponse): AskErrorState | null {
 
 export function AskPage() {
   const { user } = useAuth()
+  const { t } = useLocale()
   const activeAudience = user?.role === 'public' ? 'public' : 'staff'
 
   // Preset state
@@ -351,9 +353,14 @@ export function AskPage() {
     <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
       <div className="mb-5 flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h1 className="text-xl font-semibold text-slate-900">Ask &amp; Citation Verification</h1>
+          <h1 className="text-xl font-semibold text-slate-900">
+            {t('Ask & Citation Verification', 'Hỏi đáp & Kiểm chứng Trích dẫn')}
+          </h1>
           <p className="mt-0.5 text-sm text-slate-600">
-            Query policy documents with temporal filtering, audience RBAC, and claim-level citation checks.
+            {t(
+              'Query policy documents with temporal filtering, audience RBAC, and claim-level citation checks.',
+              'Truy vấn tài liệu chính sách với lọc thời gian (as_of), phân quyền RBAC và kiểm chứng trích dẫn cấp mệnh đề.',
+            )}
           </p>
         </div>
         <span
@@ -363,7 +370,7 @@ export function AskPage() {
               : 'bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/20'
           }`}
         >
-          Server-enforced audience: {activeAudience}
+          {t('Server-enforced audience:', 'Phạm vi máy chủ áp đặt:')} {activeAudience}
         </span>
       </div>
 
@@ -375,10 +382,12 @@ export function AskPage() {
             <div ref={presetStripRef} className="mb-4">
               <div className="mb-2 flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                  Preset RAG Challenges
+                  {t('Preset RAG Challenges', 'Kịch bản Thử thách RAG')}
                 </span>
                 {user?.role === 'public' && (
-                  <span className="text-xs text-slate-400">Public-safe presets only</span>
+                  <span className="text-xs text-slate-400">
+                    {t('Public-safe presets only', 'Chỉ hiện mẫu an toàn Public')}
+                  </span>
                 )}
               </div>
 
@@ -465,7 +474,7 @@ export function AskPage() {
               <div>
                 <div className="mb-1.5 flex items-center justify-between">
                   <label htmlFor="ask-question" className="text-sm font-medium text-slate-800">
-                    Policy Question
+                    {t('Policy Question', 'Câu hỏi chính sách')}
                   </label>
                   <span
                     className={`text-xs font-medium tabular-nums ${
@@ -484,7 +493,10 @@ export function AskPage() {
                     if (validationError) setValidationError(null)
                   }}
                   onKeyDown={handleTextareaKeyDown}
-                  placeholder="Ask a question about company policies, refunds, leave, or internal procedures…"
+                  placeholder={t(
+                    'Ask a question about company policies, refunds, leave, or internal procedures…',
+                    'Đặt câu hỏi về chính sách đổi trả, bảo hành, hoàn tiền hoặc quy trình nội bộ…',
+                  )}
                   aria-invalid={validationError !== null || isOverLimit}
                   className={`block w-full resize-y rounded-xl border bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 ${
                     validationError || isOverLimit
@@ -507,7 +519,7 @@ export function AskPage() {
                     htmlFor="control-method"
                     className="block text-[11px] font-semibold uppercase tracking-wide text-slate-500"
                   >
-                    Retrieval Method
+                    {t('Retrieval Method', 'Phương pháp tìm kiếm')}
                   </label>
                   <select
                     id="control-method"
@@ -529,7 +541,7 @@ export function AskPage() {
                     htmlFor="control-as-of-mode"
                     className="block text-[11px] font-semibold uppercase tracking-wide text-slate-500"
                   >
-                    Effective Date (as_of)
+                    {t('Effective Date (as_of)', 'Ngày hiệu lực (as_of)')}
                   </label>
                   <div className="mt-1 flex gap-1.5">
                     <select
@@ -566,7 +578,7 @@ export function AskPage() {
                     htmlFor="control-k"
                     className="block text-[11px] font-semibold uppercase tracking-wide text-slate-500"
                   >
-                    Top-k Passages
+                    {t('Top-k Passages', 'Số đoạn Top-k')}
                   </label>
                   <input
                     id="control-k"

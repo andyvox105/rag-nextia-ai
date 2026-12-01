@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { ArchitectureModal } from './components/ArchitectureModal'
 import { Header, type AppTab } from './components/Header'
 import { AuthProvider, useAuth } from './context/AuthContext'
+import { LocaleProvider } from './context/LocaleContext'
 import { AskPage } from './pages/AskPage'
 import { DocumentsPage } from './pages/DocumentsPage'
 import { LoginPage } from './pages/LoginPage'
@@ -102,9 +103,11 @@ function AppShell() {
 
 export function App() {
   return (
-    <AuthProvider>
-      <AppShell />
-    </AuthProvider>
+    <LocaleProvider>
+      <AuthProvider>
+        <AppShell />
+      </AuthProvider>
+    </LocaleProvider>
   )
 }
 

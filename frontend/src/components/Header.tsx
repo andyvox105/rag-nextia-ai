@@ -1,3 +1,4 @@
+import { LocaleToggle, useLocale } from '../context/LocaleContext'
 import type { Role, User } from '../types'
 
 export type AppTab = 'ask' | 'documents'
@@ -38,12 +39,13 @@ export function Header({
   onOpenArchitecture,
   onLogout,
 }: HeaderProps) {
+  const { t } = useLocale()
   const canViewDocuments = user.role === 'staff' || user.role === 'admin'
 
   return (
     <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center gap-5">
+        <div className="flex items-center gap-4">
           <button
             type="button"
             onClick={() => onNavigate('ask')}
@@ -54,7 +56,9 @@ export function Header({
             </span>
             <div className="leading-tight">
               <span className="block text-sm font-semibold text-slate-900">Policy Assistant</span>
-              <span className="hidden text-xs text-slate-500 md:block">Grounded RAG &amp; Citation Audit</span>
+              <span className="hidden text-xs text-slate-500 lg:block">
+                {t('Grounded RAG & Citation Audit', 'RAG Chính sách & Kiểm chứng Trích dẫn')}
+              </span>
             </div>
           </button>
 
@@ -69,7 +73,7 @@ export function Header({
                   : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
               }`}
             >
-              Ask
+              {t('Ask', 'Hỏi đáp')}
             </button>
             {canViewDocuments && (
               <button
@@ -82,7 +86,7 @@ export function Header({
                     : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                 }`}
               >
-                Documents
+                {t('Documents', 'Tài liệu')}
               </button>
             )}
             {onOpenArchitecture && (
@@ -91,16 +95,18 @@ export function Header({
                 onClick={onOpenArchitecture}
                 className="rounded-md px-3 py-1.5 text-sm font-medium text-indigo-700 transition-colors hover:bg-indigo-50"
               >
-                Architecture &amp; Eval
+                {t('Architecture & Eval', 'Kiến trúc & Đánh giá')}
               </button>
             )}
           </nav>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2">
+          <LocaleToggle />
+
           <div
             role="group"
-            aria-label="Switch demo role"
+            aria-label={t('Switch demo role', 'Đổi vai trò demo')}
             className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-100 p-0.5"
           >
             {ROLES.map((role) => {
@@ -111,7 +117,7 @@ export function Header({
                   type="button"
                   disabled={isSwitchingRole || active}
                   onClick={() => onSwitchRole(role)}
-                  title={`Switch to ${ROLE_STYLES[role].label} persona`}
+                  title={t(`Switch to ${ROLE_STYLES[role].label} persona`, `Chuyển sang vai trò ${ROLE_STYLES[role].label}`)}
                   className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
                     active
                       ? ROLE_STYLES[role].active
@@ -129,7 +135,7 @@ export function Header({
             onClick={onLogout}
             className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 shadow-xs transition-colors hover:bg-slate-50 hover:text-slate-900"
           >
-            Logout
+            {t('Logout', 'Đăng xuất')}
           </button>
         </div>
       </div>

@@ -3,6 +3,7 @@ import { ApiError, deleteDocument, fetchDocuments } from '../api/client'
 import { ChunkDrawer } from '../components/ChunkDrawer'
 import { UploadDocModal } from '../components/UploadDocModal'
 import { useAuth } from '../context/AuthContext'
+import { useLocale } from '../context/LocaleContext'
 import type { DocumentRecord, UploadDocumentResponse } from '../types'
 
 interface ToastMessage {
@@ -12,6 +13,7 @@ interface ToastMessage {
 
 export function DocumentsPage() {
   const { user } = useAuth()
+  const { t } = useLocale()
   const isAdmin = user?.role === 'admin'
 
   const [documents, setDocuments] = useState<DocumentRecord[]>([])
@@ -174,15 +176,20 @@ export function DocumentsPage() {
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Documents Inventory</h1>
+            <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
+              {t('Documents Inventory', 'Kho Tài liệu Chính sách')}
+            </h1>
             {!isAdmin && (
               <span className="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700 ring-1 ring-inset ring-slate-300">
-                Read-only
+                {t('Read-only', 'Chỉ đọc')}
               </span>
             )}
           </div>
           <p className="mt-1 text-sm text-slate-600">
-            Inspect indexed policy documents and click any row to view its parsed chunks.
+            {t(
+              'Inspect indexed policy documents and click any row to view its parsed chunks.',
+              'Xem các tài liệu chính sách đã lập chỉ mục và bấm vào từng dòng để kiểm tra các đoạn (chunks).',
+            )}
           </p>
         </div>
 
@@ -193,7 +200,7 @@ export function DocumentsPage() {
             disabled={loading}
             className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 shadow-xs transition-colors hover:bg-slate-50 disabled:opacity-50"
           >
-            Refresh
+            {t('Refresh', 'Làm mới')}
           </button>
 
           {isAdmin && (
@@ -202,7 +209,7 @@ export function DocumentsPage() {
               onClick={() => setUploadOpen(true)}
               className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-slate-800"
             >
-              <span>+ Upload Document</span>
+              <span>{t('+ Upload Document', '+ Tải tài liệu lên')}</span>
             </button>
           )}
         </div>
@@ -244,7 +251,10 @@ export function DocumentsPage() {
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search by title, doc_id, owner, type…"
+              placeholder={t(
+                'Search by title, doc_id, owner, type…',
+                'Tìm theo tiêu đề, doc_id, đơn vị phụ trách, loại…',
+              )}
               className="block w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900"
             />
           </div>
